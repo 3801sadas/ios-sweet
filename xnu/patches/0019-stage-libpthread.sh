@@ -3,7 +3,7 @@
 set -euo pipefail
 
 case "${MACHINE_CONFIG:-}" in
-    SWEET|A5XELTE|PRA) ;;
+    SWEET|A5XELTE|PRA|BACH2) ;;
     *) exit 0 ;;
 esac
 [[ "${MACOS_VERSION:-}" == 13.5 ]] || {
