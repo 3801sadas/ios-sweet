@@ -67,5 +67,5 @@ pthread_sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$pthread_sdk/usr/include/TargetConditionals.h" bsd/pthread/sweet_libpthread/
 # EXPORT_HDRS/osfmk/kern/debug.h includes <TargetConditionals.h> with
 # angle brackets; place a copy at xnu root so -I$(SRCROOT) finds it.
-cp "$pthread_sdk/usr/include/TargetConditionals.h" xnu/TargetConditionals.h
+cp "$pthread_sdk/usr/include/TargetConditionals.h" ./TargetConditionals.h
 echo "Staged libpthread-514.100.2 ($pthread_sha) for ${MACHINE_CONFIG}"
