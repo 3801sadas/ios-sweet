@@ -1,0 +1,51 @@
+﻿diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index e33dbbf..147756c 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -41,6 +41,9 @@ const char * gIOKernelConfigTables =
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE)
+ #if defined(ARM64_BOARD_CONFIG_PRA)
+     "     'IONameMatch'     = ('hisilicon,hi6250', 'samsung,a5xelte', 'samsung,dreamlte');"
++#elif defined(ARM64_BOARD_CONFIG_BACH2)
++    /* hi6250 / Kirin 659: match the live FDT root compatible. */
++    "     'IONameMatch'     = ('hisilicon,hi6250',);"
+ #else
+     "     'IONameMatch'     = ('samsung,a5xelte', 'samsung,dreamlte');"
+ #endif
+@@ -84,6 +87,9 @@ const char * gIOKernelConfigTables =
+      * are 0x0, and SpringBoard aborts with NSInternalInconsistencyException
+      * ("We expect a valid bounds for configuration"). */
+     "     'IONameMatch'     = ('hisilicon,hi6250-display', 'samsung,a5xelte-display', 'samsung,dreamlte-display');"
++#elif defined(ARM64_BOARD_CONFIG_BACH2)
++    /* mkadt_bach2.py publishes /arm-io/disp0 as hisilicon,hi6250-display. */
++    "     'IONameMatch'     = ('hisilicon,hi6250-display',);"
+ #elif defined(ARM64_BOARD_CONFIG_A5XELTE)
+     "     'IONameMatch'     = ('samsung,a5xelte-display', 'samsung,dreamlte-display');"
+ #else
+@@ -117,6 +123,13 @@ const char * gIOKernelConfigTables =
+     "     'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = PragueGPU;"
+     "   },"
++#elif defined(ARM64_BOARD_CONFIG_BACH2)
++    /* Mali-T830 MP2 on hi6250: PragueGPU service for userland Panfrost/EAGL. */
++    "   {"
++    "     'IOClass'         = PragueGPU;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = PragueGPU;"
++    "   },"
+ #endif
+ #endif
+     "   {"
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index 68fc12b..4addf02 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -876,6 +876,8 @@ fbcon_probe(void)
+ 
+ 	#if defined(PRA)
+ 	if (SecureDTFindEntry("name", "pra-fbcon", &entry) != kSuccess ||
++#elif defined(ARM64_BOARD_CONFIG_BACH2)
++	if (SecureDTFindEntry("name", "bach2-fbcon", &entry) != kSuccess ||
+ #elif defined(A5XELTE)
+ 	if (SecureDTFindEntry("name", "a5xelte-fbcon", &entry) != kSuccess ||
+ #else

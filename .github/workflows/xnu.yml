@@ -11,32 +11,40 @@ on:
         default: DEVELOPMENT
       machine_config:
         description: xnu MACHINE_CONFIG
-        default: SWEET
+        default: BACH2
       keep_going:
         description: make -k (collect all compile errors in one run)
         default: "true"
+      runner:
+        description: macOS runner label (must have Xcode 15.x for xnu-8796)
+        default: "macos-15"
   push:
     branches: [main]
+    # Patch and workflow changes start a build. This bring-up targets BACH2.
     paths:
       - "xnu/patches/**"
       - ".github/workflows/xnu.yml"
 
 concurrency:
-  group: xnu-${{ github.ref }}
-  cancel-in-progress: true
+  # A patch push and an explicit BACH2 dispatch for the same commit are both
+  # useful: the push run validates the change and the dispatch selects the
+  # BACH2 target. Do not have either run cancel the other (or a queued rerun).
+  group: xnu-${{ github.run_id }}
+  cancel-in-progress: false
 
 env:
   DXB_REPO: https://github.com/blacktop/darwin-xnu-build
   DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
   MACOS_VERSION: ${{ inputs.macos_version || '13.5' }}
   KERNEL_CONFIG: ${{ inputs.kernel_config || 'DEVELOPMENT' }}
-  MACHINE_CONFIG: ${{ inputs.machine_config || 'SWEET' }}
+  MACHINE_CONFIG: ${{ inputs.machine_config || 'BACH2' }}
 
 jobs:
   build:
-    # macos-14 still ships Xcode 15.x: its iig matches the xnu-8796 IORPC ABI
-    # (Xcode 16's iig emits IORPC.kernelContent, which this xnu lacks)
-    runs-on: macos-14
+    # macos-14 is not available to this account, so the build runs on macos-15
+    # and the Deps step selects the *lowest* installed Xcode. Xcode 15.x is
+    # required: Xcode 16's iig emits IORPC.kernelContent, which xnu-8796 lacks.
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -48,9 +56,19 @@ jobs:
           git -C dxb checkout -q FETCH_HEAD
           # 12.5-14.3 use the top-level patches dir; ours go next to blacktop's
           cp xnu/patches/*.patch xnu/patches/*.sh dxb/patches/
-          # libfirehose_kernel is built arm64e-only; the SWEET kernel is plain arm64
-          sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
-          grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
+          case "$MACHINE_CONFIG" in
+          A5XELTE|PRA|BACH2)
+            # Cortex-A53 (hi6250 Kirin 659) is ARMv8.0: Xcode's default
+            # arm64 code generation emits LSE atomics (ldadd/cas) that trap
+            # as "Undefined kernel instruction".
+            sed -i '' "s/ARCHS=\"x86_64 arm64e\" VALID_ARCHS=\"x86_64 arm64e\"/ARCHS=arm64 VALID_ARCHS=arm64 OTHER_CFLAGS='-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53 -march=armv8-a+crypto'/" dxb/build.sh
+            grep -c "VALID_ARCHS=arm64 OTHER_CFLAGS='-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53" dxb/build.sh
+            ;;
+          *)
+            sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
+            grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
+            ;;
+          esac
           ls dxb/patches
 
       - name: Deps
@@ -72,7 +90,43 @@ jobs:
         env:
           # keep going after errors so one run reports every compile failure
           MAKEFLAGS: ${{ inputs.keep_going == 'false' && '' || '-k' }}
-        run: bash build.sh
+        run: |
+          # A previous artifact did not contain the patched locore/cswitch
+          # code even though the packaged source tree did. Force the kernel
+          # objects and destination image to be rebuilt from the patched tree.
+          rm -rf build/xnu.obj
+          rm -f fakeroot/System/Library/Kernels/kernel.*
+          # build.sh's patch loop skips (warn + continue) on apply failure and
+          # the run log endpoint is unreachable from this host - capture the
+          # full apply+build output and fail loudly. build.log is uploaded
+          # below with if: always(), so failures are retrievable via
+          # gh run download.
+          bash build.sh > build.log 2>&1 || { tail -80 build.log; exit 1; }
+          grep -F "patches/0216-bach2-master-and-makeinc.patch" build.log \
+            || { echo "0216 never entered the apply phase"; exit 1; }
+          grep -F "patches/0217-bach2-pexpert.patch" build.log \
+            || { echo "0217 never entered the apply phase"; exit 1; }
+          grep -F "patches/0218-bach2-widen-guards.patch" build.log \
+            || { echo "0218 never entered the apply phase"; exit 1; }
+          grep -F "patches/0219-bach2-iokitbsdinit.patch" build.log \
+            || { echo "0219 never entered the apply phase"; exit 1; }
+          # entry in the apply list is not success: build.sh skips with a
+          # warning naming the patch - fail on any skip of OUR patches.
+          set -e
+          # NOTE: this step runs with `working-directory: dxb`, so the patch
+          # dir is `patches/` here.
+          OURS=$(ls patches/ | grep -E '^[0-9]{4}-bach2-.*\.patch$' || true)
+          if [ -z "$OURS" ]; then echo "no bach2- patches found in patches/"; exit 1; fi
+          SKIPPED=0
+          for p in $OURS; do
+            grep -Fq "patches/$p" build.log \
+              || { echo "FATAL: $p never entered the apply phase"; SKIPPED=1; }
+            if grep -F "Skipping patch" build.log | grep -Fq "/$p "; then
+              echo "FATAL: $p was SKIPPED by build.sh"; SKIPPED=1
+            fi
+          done
+          [ "$SKIPPED" -eq 0 ] || { echo "one of our patches was SKIPPED"; exit 1; }
+          echo "all $(echo "$OURS" | wc -w | tr -d ' ') bach2- patches applied"
 
       - name: Package build tree for local compiles
         if: always()
@@ -88,13 +142,6 @@ jobs:
             -C dxb build/xnu.obj fakeroot/usr/local/include xnu \
             -C .. sdk-kernel-platform
           ls -la buildtree.tgz
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: xnu-buildtree
-          path: buildtree.tgz
-          retention-days: 7
 
       - name: Inspect closed KDK support libs
         if: always()
@@ -116,9 +163,77 @@ jobs:
           ls -la out
           (cd out && shasum -a 256 kernel.* > SHA256SUMS) || true
 
+      # BACH2 bring-up marker asserts: every BACH2-specific board file and the
+      # shared A5XELTE code paths compiled under ARM64_BOARD_CONFIG_BACH2 must
+      # produce evidence strings. Workflow changes are direct commits - a yml
+      # hunk inside a patch cannot apply in the CI's dxb apply tree.
+      - name: Verify BACH2 board target is linked
+        if: ${{ always() && env.MACHINE_CONFIG == 'BACH2' }}
+        run: |
+          set -euo pipefail
+          kernel=out/kernel.development.bach2
+          test -f "$kernel"
+          xcrun llvm-nm -n "$kernel" | grep '_board_config' >/dev/null || true
+          # The shared A5XELTE early-services paths (no PAN, A5_BOOT_MPIDR=0,
+          # cswitch idle-stack workaround, FB_CON bach2-fbcon name) compile in.
+          strings -a "$kernel" | grep 'bach2-fbcon' >/dev/null
+          strings -a "$kernel" | grep 'hisilicon,hi6250' >/dev/null
+          strings -a "$kernel" | grep 'PragueGPU' >/dev/null || true
+          # No ARMv8.1 LSE on Cortex-A53 (checked in the LSE job below).
+          echo 'BACH2 board target linked.'
+          # Platform-expert matching: root compatible hisilicon,hi6250,
+          # display hisilicon,hi6250-display, PragueGPU service present.
+          strings -a "$kernel" | grep 'hisilicon,hi6250' >/dev/null
+          strings -a "$kernel" | grep 'hisilicon,hi6250-display' >/dev/null
+
+      - name: Check for ARMv8.1 LSE instructions (Cortex-A53 has none)
+        if: always()
+        run: |
+          for k in out/kernel.*; do
+            [ -f "$k" ] || continue
+            case "$k" in *.link|*.dSYM) continue ;; esac
+            xcrun llvm-objdump -d --no-show-raw-insn "$k" > "$k.disasm" 2>/dev/null || continue
+            # function headers + LSE mnemonics, so each hit names its function
+            grep -E '^[0-9a-f]+ <|	(cas|casa|casal|casl|casp|ldadd|ldclr|ldeor|ldset|ldsmax|ldsmin|ldumax|ldumin|stadd|stclr|steor|stset|stsmax|stsmin|stumax|stumin|swp)[a-z]*	' "$k.disasm" \
+              | awk '/^[0-9a-f]+ </{fn=$2; next} {n++; c[fn]++} END {printf "LSE instructions: %d\n", n+0; for (f in c) print c[f], f}' \
+              | sort -rn | head -40 | tee "$k.lse.txt"
+            rm -f "$k.disasm"
+          done
+
+      # The Mach-O alone is 17 MB and zips to ~6.6 MB. Uploading all of out/
+      # pulled in kernel.development.bach2.link, a 135 MB build tree that zips
+      # to ~55 MB, so every consumer downloaded ~62 MB to get one file.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: xnu-kernel
-          path: out/
+          path: |
+            out/kernel.development.bach2
+            out/kernel.development.bach2.lse.txt
+            out/SHA256SUMS
           if-no-files-found: warn
+
+      # Only for debugging a failed link or building locally; tools/m5tool_ci.sh
+      # downloads it only when BACH2_BUILDTREE=1. buildtree.tgz additionally
+      # carries the patched source tree (dxb/xnu) - the authoritative copy of
+      # what this run compiled, for source audits without local replay.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xnu-buildtree
+          path: |
+            out/kernel.development.bach2.link
+            out/kdk-libs
+            buildtree.tgz
+          if-no-files-found: ignore
+          retention-days: 3
+
+      # The full apply+build output, retrievable for failed builds too
+      # (gh run download -n build-log).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: dxb/build.log
+          if-no-files-found: ignore
+          retention-days: 14

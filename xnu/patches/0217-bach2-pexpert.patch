@@ -1,0 +1,102 @@
+﻿diff --git a/pexpert/pexpert/arm64/BACH2.h b/pexpert/pexpert/arm64/BACH2.h
+new file mode 100644
+index 0000000..a1ae725
+--- /dev/null
++++ b/pexpert/pexpert/arm64/BACH2.h
+@@ -0,0 +1,61 @@
++/* Huawei MediaPad M5 Lite 10 (BAH2-W19), hi6250 / Kirin 659, 8x Cortex-A53,
++ * GICv2, Mali-T830 MP2.  Board facts from the live device FDT/iomem/dmesg
++ * research (see PLAN.md): framebuffer at 0x5D000000, 1200x1920, stride 4800
++ * bytes; UART0 at 0xFDF02000 IRQ 74; eMMC Arasan at 0xFF390000 IRQ 137;
++ * GICv2 distributor 0xE82B1000 / CPU interface 0xE82B2000; timer PPI ID 27.
++ */
++#ifndef _PEXPERT_ARM64_BACH2_H
++#define _PEXPERT_ARM64_BACH2_H
++
++#define NO_MONITOR                    1
++#define NO_ECORE                      1
++
++#define BACH2                         1
++/* Reuse the donor's SoC-neutral early services and the shared Cortex-A53 /
++ * GICv2 / 4K-page code paths guarded by A5XELTE.  Those paths use the
++ * A5_* board constants below, so they must be defined here as well. */
++#define SWEET                         1
++#define A5XELTE                       1
++#define ARM64_BOARD_CONFIG_A5XELTE    1
++#define ARM64_BOARD_CONFIG_BACH2      1
++#define SWEET_SMP_MAX_CPUS            8
++
++#define ARM_ARCH_TIMER
++#define __ARM_ARCH__                  8
++#define __ARM_VMSA__                  8
++#define __ARM_VFP__                   4
++#define __ARM_COHERENT_CACHE__        1
++#define __ARM_DEBUG__                 7
++#define __ARM_ENABLE_SWAP__           1
++#define __ARM_V8_CRYPTO_EXTENSIONS__  1
++#define __ARM_PAN_AVAILABLE__         0
++
++/* hi6250 / Kirin 659 has a GICv2 distributor and CPU interface, not GICv3. */
++#define HAS_GIC_V3                    0
++/* Virtual timer PPI; matches the A5XELTE GICv2 path. Verify on hardware. */
++#define A5XELTE_VTIMER_INTID         27
++
++/* Board constants consumed by the shared A5XELTE code paths. */
++#define A5_FB_PHYS                    0x5D000000
++#define A5_FB_WIDTH                   1200
++#define A5_FB_HEIGHT                  1920
++#define A5_FB_STRIDE                  4800
++#define A5_FB_2M_BLOCKS               5
++#define A5_ENTRY_MARKER_PHYS          0x8FF00000
++
++/* MPIDR of the core that enters the kernel.  hi6250 boots on cluster 0,
++ * core 0, and tools/mkadt_pra.py encodes logical CPU 0 as reg 0x000, so
++ * the boot MPIDR is 0. */
++#define A5_BOOT_MPIDR                 0
++
++/* The donor's key and touch drivers are compiled for every
++ * ARM64_BOARD_CONFIG_A5XELTE board, but they poll Exynos7580 pins. Keep
++ * them off on BACH2; a Huawei pinctrl driver is a separate bring-up item. */
++#define A5_KEYS_DEFAULT               0
++#define A5_TOUCH_DEFAULT              0
++
++#ifndef ASSEMBLER
++#define PLATFORM_PANIC_LOG_DISABLED
++#endif /* ! ASSEMBLER */
++
++#endif /* _PEXPERT_ARM64_BACH2_H */
+diff --git a/pexpert/pexpert/arm64/Makefile b/pexpert/pexpert/arm64/Makefile
+index d16fb69..0386882 100644
+--- a/pexpert/pexpert/arm64/Makefile
++++ b/pexpert/pexpert/arm64/Makefile
+@@ -20,7 +20,8 @@ PRIVATE_KERNELFILES = \
+ 	BCM2837.h \
+ 	SWEET.h \
+ 	A5XELTE.h \
+-	PRA.h
++	PRA.h \
++	BACH2.h
+ 
+ 
+ # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index c9605c9..77cc5e0 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -132,6 +132,16 @@
+ #define CORE_NCTRS                     8
+ #endif  /* ARM64_BOARD_CONFIG_PRA */
+ 
++#ifdef ARM64_BOARD_CONFIG_BACH2
++#include <pexpert/arm64/BACH2.h>
++
++#define MAX_L2_CLINE                   6
++#define MAX_CPUS                       8
++#define MAX_CPU_CLUSTERS               2
++
++#define CORE_NCTRS                     8
++#endif  /* ARM64_BOARD_CONFIG_BACH2 */
++
+ #ifdef ARM64_BOARD_CONFIG_VMAPPLE
+ #include <pexpert/arm64/VMAPPLE.h>
+ 

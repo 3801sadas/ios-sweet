@@ -1,0 +1,39 @@
+﻿diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+index c7f7a03..d6e5631 100644
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -76,6 +76,9 @@ extern void a5xelte_touch_probe(void);
+ extern void pra_emmc_probe(void);
+ extern void prague_gpu_probe(void);
+ extern void pra_touch_probe(void);
++#elif defined(ARM64_BOARD_CONFIG_BACH2)
++extern void pra_emmc_probe(void);
++extern void pra_touch_probe(void);
+ #endif
+ 
+ #define ROUNDUP(a, b) (((a) + ((b) - 1)) & (~((b) - 1)))
+@@ -776,9 +779,9 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
+ 		}
+ 	}
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ //
+-//	PRA: root on a GPT partition of the internal eMMC (bsd/dev/pra_sdhci.c).
++//	PRA/BACH2: root on a GPT partition of the internal eMMC (bsd/dev/pra_sdhci.c).
+ //	The bootloader has already initialised the Arasan SDHCI host at
+ //	0xFF390000, so this path only needs polled sector I/O.
+ //
+@@ -816,10 +819,10 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
+ 	}
+ #endif
+ 
+-#if defined(ARM64_BOARD_CONFIG_A5XELTE)
++#if defined(ARM64_BOARD_CONFIG_A5XELTE) && !defined(ARM64_BOARD_CONFIG_BACH2)
+ 	a5xelte_keys_init();
+ 	a5xelte_touch_probe();
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	/* Mali-T830 read-only probe (bsd/dev/prague_gpu.c), boot-arg pragpu=1. */
+ 	prague_gpu_probe();
+ #endif

@@ -174,15 +174,13 @@ First BACH2 image is deliberately a **bring-up image without a root filesystem**
 - Exit: clean repo, CI green on unchanged kernel, `m5tool --help` works.
 
 ### Step 1 — Kernel baseline, board target, image pipeline, debug (no device change until build verified)
-- **Patch baseline:** keep our fork's 0001–0081 (79/81 identical to PRA; 5 local edits preserved). Import PRA's **0082–0124 A5XELTE/Cortex-A53/GICv2/4K/39-bit-VA foundation** and **0125–0215 PRA patches** (original headers/provenance, commit note, GPL/attribution intact) as the shared low-level baseline. Add BACH2 series **0216+** (or extend guards to `PRA || BACH2` where cleaner) for:
-  - board target `MASTER.arm64.bach2`, `pexpert/pexpert/arm64/BACH2.h` (`BACH2=1`, `SWEET=1`, `A5XELTE=1`, GICv2, 8 CPUs max, 4K pages/compact VA as PRA), Makefiles/CI config;
-  - fbcon node `bach2-fbcon`, display name/geometry handling, panic log;
-  - SDHCI eMMC driver (PRA 0139/0142/0164/0176; same Arasan `0xFF390000`) — can land now but root test is Step 3;
-  - ring (0140/0144/0156–0158) targeting LBA 794623; p48 clear; BACH2 boot milestones;
-  - BACH2 loader `shim/bach2` ported from PRA (remove Linux branch/staged-image code; constants in §2.2; minimal C only for proven bare-metal/entry glue; all new host tools in Rust);
-  - ADT builder + payload packer in `m5tool`; first boot.img generated and verified locally;
-  - USB panic/live-log sub-task: `bach2_usb` device-mode driver adapted from iOSPlus10 `0360` + ios-sweet 0072–0077 against `0xFF100000/0xFE000000/IRQ159`; test separately; ring remains fallback.
-- CI: `.github/workflows/xnu.yml` add `BACH2` machine_config input, build xnu-8796.141.3 with macOS 15, marker checks for every BACH2 patch (fail if any patch silently skipped — PRA's 0148/0162 lesson), upload kernel + build log. Local WSL lacks clang/lld/make today; CI is canonical (optional apt install later for syntax checks).
+- **Patch baseline:** keep our fork's 0001–0081 (79/81 identical to PRA; 5 local edits preserved). Import PRA's **0082–0124 A5XELTE/Cortex-A53/GICv2/4K/39-bit-VA foundation** and **0125–0215 PRA patches** (original headers/provenance, commit note, GPL/attribution intact) as the shared low-level baseline. BACH2 series **0216–0219** committed:
+  - `0216-bach2-master-and-makeinc.patch`: `config/MASTER.arm64.bach2`, `makedefs/MakeInc.def` (`SUPPORTED_ARM64_MACHINE_CONFIGS ... BACH2`, `MACHINE_FLAGS_ARM64_BACH2 = -DARM64_BOARD_CONFIG_BACH2 -DARM64_BOARD_CONFIG_A5XELTE -mcpu=cortex-a53 -march=armv8-a+crypto`, arm64 guard)
+  - `0217-bach2-pexpert.patch`: `pexpert/arm64/Makefile` (installs `BACH2.h`), `pexpert/arm64/BACH2.h` (`BACH2=1,SWEET=1,A5XELTE=1,GICv2,__ARM_PAN_AVAILABLE__ 0,HAS_GIC_V3 0,A5XELTE_VTIMER_INTID 27,A5_FB 0x5D000000/1200/1920/stride 4800,A5_BOOT_MPIDR 0,A5_KEYS_DEFAULT 0,A5_TOUCH_DEFAULT 0,PLATFORM_PANIC_LOG_DISABLED`), `board_config.h` include + `MAX_L2_CLINE/MAX_CPUS/MAX_CPU_CLUSTERS/CORE_NCTRS`
+  - `0218-bach2-widen-guards.patch`: `KernelConfigTables.cpp` (platform-expert `hisilicon,hi6250`, display `hisilicon,hi6250-display`, PragueGPU for BACH2), `pe_serial.c` (`bach2-fbcon` lookup)
+  - `0219-bach2-iokitbsdinit.patch`: `IOKitBSDInit.cpp` (PRA/BACH2 eMMC root path; suppress A5XELTE keys/touch/emmc under BACH2; keep PragueGPU guard for PRA only)
+  - Series verified to apply cleanly on pristine `xnu-8796.141.3` + all PRA patches (0216–0219 apply after 0082–0215). Next: `0220+` bootfailclear p48 XIFB zero patch; `shim/bach2` loader; `m5tool` ADT/payload/packer.
+- CI: `.github/workflows/xnu.yml` rewritten for BACH2 (modeled on PRA's 494-line workflow): `macos-15` runner, lowest-Xcode-15.x selection, `A5XELTE|PRA|BACH2` → cortex-a53 flags (`ARCHS=arm64 VALID_ARCHS=arm64 OTHER_CFLAGS='-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53 -march=armv8-a+crypto'`), `bash build.sh > build.log`, derived apply/skip check for every `0216-*`/`0217-*`/`0218-*`/`0219-*` patch, LSE objdump check, artifacts `kernel.development.bach2` + `.lse.txt` + `SHA256SUMS` + build-log. YAML validated locally.
 - Exit: CI green, image passes all gates, expected first boot = loader text on screen + early XNU log in ring ending at no-root/panic, p48 cleared.
 
 ### Step 2 — Screen (1200×1920, landscape, backlight)
