@@ -33,9 +33,10 @@ if target.exists():
 # Preserve upstream copyright/license headers; no downloaded sources in git.
 for directory in ('core', 'hfs_encodings'):
     shutil.copytree(source / directory, target / directory)
-# hfs.h is included with quote form from sweet_hfs_iokit.c at target root;
-# place a copy at root so it is found.
-shutil.copy2(source / 'core' / 'hfs.h', target / 'hfs.h')
+# HFS headers are included with quote form from files at target root;
+# copy all core/*.h to root so they are found regardless of include path.
+for h in (source / 'core').glob('*.h'):
+    shutil.copy2(h, target / h.name)
 
 # SWEET has no AppleKeyStore (content protection is not built, see
 # sweet_hfs_compat.h); skip the key-wrapping include unconditionally.
