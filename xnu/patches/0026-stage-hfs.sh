@@ -86,6 +86,84 @@ if hfs_h.exists():
         lines.insert(insert_at, b'#include "sweet_hfs_compat.h"')
         write_bytes(hfs_h, b'\n'.join(lines))
 
+# Create sweet_hfs_compat.h with Content Protection stub declarations.
+# Apple's HFS kext source references Content Protection and other kernel-internal
+# symbols that are not present in open-source XNU. Content protection is disabled
+# (CONFIG_PROTECT undefined in the patch), so these stubs return "not protected"
+# / error codes and allow HFS to compile and link without the proprietary CP framework.
+compat_h = target / 'sweet_hfs_compat.h'
+compat_content = b'''/*
+ * Compile Apple's HFS kext sources inside SWEET the way the kext is built:
+ * with the kext (KPI) view of the kernel headers, and with only HFS's own
+ * kext-config.h deciding features. The kernel's -DCONFIG_* options are not
+ * visible to a kext build, so the ones HFS tests are cleared first. SWEET
+ * has no AppleKeyStore, so content protection stays off.
+ */
+#ifndef SWEET_HFS_COMPAT_H
+#define SWEET_HFS_COMPAT_H
+#undef BSD_KERNEL_PRIVATE
+#undef XNU_KERNEL_PRIVATE
+#undef CONFIG_PROTECT
+#undef CONFIG_SEARCHFS
+#undef CONFIG_HFS_DIRLINK
+#undef CONFIG_SECLUDED_RENAME
+#undef CONFIG_MACF
+#undef CONFIG_HFS_RBTREE
+#undef QUOTA
+#undef NAMEDSTREAMS
+#undef FIFO
+#undef HFS_COMPRESSION
+#include "core/kext-config.h"
+
+/* Built in, not a loadable kext (see sweet_hfs_iokit.c). */
+#define OSKextGetCurrentLoadTag sweet_hfs_current_load_tag
+
+/*
+ * Content Protection stubs - not present in open-source XNU.
+ * Content protection is disabled (CONFIG_PROTECT undefined above), so these
+ * return "not protected" / error codes.
+ */
+#ifndef CP_ROOT_CRYPTOG1
+#define CP_ROOT_CRYPTOG1          0
+#endif
+#ifndef CP_READ_ACCESS
+#define CP_READ_ACCESS            1
+#endif
+#ifndef CP_WRITE_ACCESS
+#define CP_WRITE_ACCESS           2
+#endif
+#ifndef DATALESS_CMPFS_TYPE
+#define DATALESS_CMPFS_TYPE       0
+#endif
+#ifndef decmpfs_cnode_cmp_type
+#define decmpfs_cnode_cmp_type    0
+#endif
+
+typedef struct cp_io_params cp_io_params_t;
+
+#ifndef VTOCMP
+#define VTOCMP(v)                 ((cmp_vnode_t *)(v))
+#endif
+
+extern cp_io_params_t            *io_params;
+
+/* Symbols that exist in XNU but are hidden by -nostdinc. */
+extern int sysctlbyname(const char *, void *, size_t *, const void *, size_t);
+
+/* Content Protection stubs - not present in open-source XNU. */
+static inline int                 cp_get_root_major_vers(void) { return 0; }
+static inline int                 cp_get_default_level(void)   { return 0; }
+static inline cp_io_params_t     *cp_io_params(void)           { return NULL; }
+static inline int                 cp_handle_strategy(void)     { return 0; }
+static inline int                 cp_handle_vnop(void)         { return 0; }
+static inline int                 cp_fs_protected(void)        { return 0; }
+static inline int                 off_rsrc_make(void)          { return 0; }
+static inline int                 decmpfs_reset_state(void)    { return 0; }
+static inline int                 hfs_file_is_compressed(void) { return 0; }
+#endif
+'''
+write_bytes(compat_h, compat_content)
+
 # Fix #include paths in HFS source files so they resolve without -I flags.
 # The makefile $(eval ...) mechanism that adds -I$(SWEET_HFS_ROOT) is not
 # working, so we use relative includes instead.
