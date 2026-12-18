@@ -33,10 +33,6 @@ if target.exists():
 # Preserve upstream copyright/license headers; no downloaded sources in git.
 for directory in ('core', 'hfs_encodings'):
     shutil.copytree(source / directory, target / directory)
-# HFS headers are included with quote form from files at target root;
-# copy all core/*.h to root so they are found regardless of include path.
-for h in (source / 'core').glob('*.h'):
-    shutil.copy2(h, target / h.name)
 
 # SWEET has no AppleKeyStore (content protection is not built, see
 # sweet_hfs_compat.h); skip the key-wrapping include unconditionally.
@@ -51,6 +47,12 @@ text = text.replace(include, '#if 0\n' + include + '#endif\n')
 i, j = text.index(first), text.index(end)
 text = text[:i] + '#if 0\n' + text[i:j].rstrip('\n') + '\n#endif\n\n' + text[j:]
 path.write_text(text)
+
+# HFS headers are included with quote form from files at target root;
+# copy all core/*.h (including the modified hfs_iokit.h) to root so they
+# are found regardless of include path.
+for h in (source / 'core').glob('*.h'):
+    shutil.copy2(h, target / h.name)
 PY
 
 # Kernel builds use -nostdinc; HFS's kext-config.h needs the SDK's target macros.
