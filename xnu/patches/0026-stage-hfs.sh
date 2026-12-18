@@ -51,7 +51,7 @@ path.write_text(text)
 # HFS headers are included with quote form from files at target root;
 # copy all core/*.h (including the modified hfs_iokit.h) to root so they
 # are found regardless of include path.
-for h in (source / 'core').glob('*.h'):
+for h in (target / 'core').glob('*.h'):
     shutil.copy2(h, target / h.name)
 PY
 
