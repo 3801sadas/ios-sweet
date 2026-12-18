@@ -53,6 +53,7 @@ path.write_text(text)
 # are found regardless of include path.
 for h in (target / 'core').glob('*.h'):
     shutil.copy2(h, target / h.name)
+
 # hfs.h is copied from core/ to the root, but its #include "../hfs_encodings/"
 # is relative to core/. Fix it to resolve from the new root location.
 hfs_h = target / 'hfs.h'
@@ -61,6 +62,36 @@ if hfs_h.exists():
     _text = _text.replace('#include "../hfs_encodings/hfs_encodings.h"',
                           '#include "hfs_encodings/hfs_encodings.h"')
     hfs_h.write_text(_text)
+
+# Add #include "sweet_hfs_compat.h" to hfs.h so every HFS source file that
+# includes hfs.h automatically gets the Content Protection compat declarations.
+# This does not depend on the makefile $(eval ...) mechanism adding -I flags.
+if hfs_h.exists():
+    _text = hfs_h.read_text()
+    if '#include "sweet_hfs_compat.h"' not in _text:
+        # Insert after the last #include in the file
+        lines = _text.split('\n')
+        insert_at = 0
+        for idx, line in enumerate(lines):
+            if line.startswith('#include '):
+                insert_at = idx + 1
+        lines.insert(insert_at, '#include "sweet_hfs_compat.h"')
+        hfs_h.write_text('\n'.join(lines))
+
+# Fix #include paths in HFS source files so they resolve without -I flags.
+# The makefile $(eval ...) mechanism that adds -I$(SWEET_HFS_ROOT) is not
+# working, so we use relative includes instead.
+# Files in core/: #include "X.h" -> #include "../X.h"
+# Files at root:  #include "X.h" -> #include "./X.h"
+for c_file in list((target / 'core').glob('*.c')) + [target / 'sweet_hfs_iokit.c']:
+    if not c_file.exists():
+        continue
+    _text = c_file.read_text()
+    is_core = c_file.parent.name == 'core'
+    prefix = '../' if is_core else './'
+    _text = _text.replace('#include "hfs.h"', f'#include "{prefix}hfs.h"')
+    _text = _text.replace('#include "hfs_encodings/', f'#include "{prefix}hfs_encodings/')
+    c_file.write_text(_text)
 PY
 
 # Kernel builds use -nostdinc; HFS's kext-config.h needs the SDK's target macros.
