@@ -1,0 +1,47 @@
+diff --git a/bsd/dev/pra_sdhci.c b/bsd/dev/pra_sdhci.c
+index 4bb9f16..dbaa722 100644
+--- a/bsd/dev/pra_sdhci.c
++++ b/bsd/dev/pra_sdhci.c
+@@ -1333,6 +1333,34 @@ pra_log_pick_explicit_lba(void)
+ 	return true;
+ }
+ 
++/*
++ * BACH2: bootfailclear=1 zeroes the p48 bootfail_info header sector at
++ * LBA 1998848 to prevent the boot-failure counter from latching recovery
++ * after ~20 failed XNU boots. Called from pra_emmc_map_host() after the
++ * SDHCI host is mapped and pra_emmc_write_raw is available.
++ */
++static void
++pra_bootfail_clear(void)
++{
++	int bootfailclear = 0;
++	int error;
++
++	if (!PE_parse_boot_argn("bootfailclear", &bootfailclear, sizeof(bootfailclear)) ||
++	    bootfailclear != 1) {
++		return;
++	}
++
++	/* Zero the header sector at LBA 1998848 */
++	uint8_t zero_sector[512] = { 0 };
++	error = pra_emmc_write_raw(1998848, zero_sector);
++	if (error != 0) {
++		panic("bootfailclear: failed to zero p48 header (error %d)", error);
++	}
++	printf("bootfailclear: zeroed p48 header sector at LBA 1998848
++");
++}
++
++
+ /*
+  * Dump the frame-pointer chain. The 0156 panic died a second time before
+  * the diagnostics pass printed any backtrace, so the panic caller was
+@@ -2216,6 +2244,7 @@ pra_emmc_map_host(void)
+ 		return ENXIO;
+ 	}
+ 	pra_emmc_regs = ml_io_map(base, MAX((vm_size_t)reg[1], (vm_size_t)0x1000));
++	pra_bootfail_clear();
+ 	if (!pra_emmc_regs) {
+ 		printf("PRA eMMC: MMIO map failed\n");
+ 		return ENOMEM;
