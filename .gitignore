@@ -26,3 +26,4 @@ logs/
 cli.mjs
 TRACKER_QUEUE.md
 tools/m5tool/target/
+shim/bach2/outxnu/
