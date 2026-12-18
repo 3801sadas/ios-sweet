@@ -39,6 +39,7 @@ header.write_text(fixed)
 for subdir in ('symcipher', 'hash', 'codec'):
     shutil.copy2(header, target / 'src' / subdir / 'inner.h')
     shutil.copy2(target / 'src' / 'config.h', target / 'src' / subdir / 'config.h')
+    shutil.copy2(target / 'bearssl.h', target / 'src' / subdir / 'bearssl.h')
 # bearssl.h is included with quote form from inner.h; place at root so
 # -I$(SWEET_AES_ROOT) finds it.
 shutil.copy2(source / 'inc' / 'bearssl.h', target / 'bearssl.h')
