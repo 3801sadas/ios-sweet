@@ -1,0 +1,247 @@
+pra: 0176 - per-sector eMMC locking + wedge discriminator telemetry
+
+Audit (work/audit-pra-emmc-lock-2026-11-17.md): strat held pra_emmc_lock
+across its whole request loop; on a slow/stuck card one large request held
+the mutex for minutes-to-hours while launchd sync/backboardd parked on it
+UNINT (the wedge) and the periodic flusher starved (healthy boots: 0-9 of
+~90 successful flush ticks; the wedged boot's terminal park state was never
+flushed - self-erasing evidence). Claim review: pkt-175415 (round 1: 3
+refuted / 3 weak / 1 survive -> revisions), pkt-182616 (round 2: 1 refuted /
+10 weak / 5 survive -> revisions); patch review pkt-184450 (0 refuted /
+7 weak / 3 survive -> wording + type fixes adopted).
+
+- strat: the lock is per sector/chunk now (per-iteration lock/unlock; the
+  error break stays OUTSIDE the locked section - review C5-1). A slow card
+  degrades to slow IO; the flusher and parked waiters interleave.
+- The flusher's complaint line separates lock-EBUSY from card-side errors
+  (pra_log_write_sector returns EWOULDBLOCK on try_lock failure and counts
+  both paths), and at 6 consecutive failures prints the mutex state
+  (data word + turnstile id + decoded owner) while the lock regime is
+  live - the fork-(a) stuck-holder vs (b) lost-wakeup discriminator.
+- Large requests name themselves while the flusher is starving.
+- strat flushes the ring tail (count-limited, every 128 requests) from
+  inside its locked section; the tail flush writes NO header so the
+  "header total = fully-flushed boundary" invariant stays intact (the
+  panic path keeps the full rewrite + header).
+- The sampler header line carries clock_get_calendar_microtime (the H2
+  never-redrawn-vs-frozen discriminator; also measures the real timebase
+  scale, settling the 1.92-vs-19.2 MHz limiter question).
+
+Markers asserted in CI: 'PRA LOG: lock state data=',
+'(lock=%llu card=%llu)', 'cal=%llu.%06llu'.
+--- a/bsd/dev/pra_sdhci.c
++++ b/bsd/dev/pra_sdhci.c
+@@ -1069,6 +1069,20 @@
+ 
+ /* Only the first PRA_LOG_SECTORS of erecovery_kernel are ever written. The
+  * lock is per sector: a 4 MiB flush must not stall filesystem I/O. */
++static uint64_t pra_emmc_lock_busy_mark;
++/* 0176: flusher EBUSY attribution (the audit's conflation killer) and
++ * the request counter for the count-limited tail flush. The owner
++ * decoder gets a local explicit extern - pra_sdhci.c does not include
++ * kern/thread.h (thread_t arrives via the :305 extern pattern), so an
++ * implicit declaration would be fatal under the build's strict flags
++ * (quoted: pra_sdhci.c:1091/1096/1281 use of undeclared identifier
++ * 'pra_log_lock_busy'/'pra_log_card_busy', run #66 job log). */
++extern thread_t ctid_get_thread_unsafe(uint32_t ctid);
++static uint64_t pra_log_lock_busy;
++static uint64_t pra_log_card_busy;
++static uint64_t pra_emmc_req_count;
++
++
+ static int
+ pra_log_write_sector(uint32_t lba, const uint8_t *sector)
+ {
+@@ -1085,9 +1099,16 @@
+ 	 * to ring20. Skip this sector now; the EBUSY handling in the flush
+ 	 * loop keeps the flush position and the next 10 s tick retries. */
+ 	if (!lck_mtx_try_lock(&pra_emmc_lock)) {
+-		return EBUSY;
++		/* 0176: the lock was busy - counted separately from card-side
++		 * failures so the starvation windows become attributable (audit:
++		 * the old EBUSY conflated the two). */
++		pra_log_lock_busy++;
++		return EWOULDBLOCK;
+ 	}
+ 	error = pra_emmc_write_raw(lba, sector);
++	if (error) {
++		pra_log_card_busy++;
++	}
+ 	lck_mtx_unlock(&pra_emmc_lock);
+ 	return error;
+ }
+@@ -1245,9 +1266,33 @@
+ 				 * many complaints reach the console: a stuck flusher must
+ 				 * never end the log loop, or the idle and at-limit dumps,
+ 				 * which are what makes a hang readable at all. */
++				if (write_fails == 5) {
++					/* 0176: the wedge discriminator, printed while the lock
++					 * regime is live (audit fork-(a) vs fork-(b)). Read through
++					 * the documented opaque view (see the panic path):
++					 * opaque[1] low-32 = the state word (owner ctid + flags,
++					 * NEEDS_WAKEUP = 0x40000000 per lock_mtx.h), opaque[0]
++					 * low-24 = the turnstile id. NEEDS_WAKEUP set with the
++					 * owner gone and parks out there = waiters nobody wakes;
++					 * owner ctid held across many ticks = the holder. */
++					uint32_t mdata = (uint32_t)(((volatile uintptr_t *)
++					    (void *)&pra_emmc_lock)[1]);
++					uint32_t mtsid = (uint32_t)(((volatile uintptr_t *)
++					    (void *)&pra_emmc_lock)[0]) & 0xffffffu;
++					thread_t mo = ctid_get_thread_unsafe(
++					    mdata & ~0xf0000000u);
++					printf("PRA LOG: lock state data=%08x wakeup=%u "
++					    "tsid=%u owner=%p\n",
++					    mdata,
++					    (uint32_t)!!(mdata & 0x40000000u),
++					    mtsid,
++					    mo);
++				}
+ 				if (++write_fails <= 8 || write_fails % 64 == 0) {
+-					printf("PRA LOG: write failed %d after %d ticks\n",
+-					    error, write_fails);
++					printf("PRA LOG: write failed %d after %d ticks "
++					    "(lock=%llu card=%llu)\n",
++					    error, write_fails,
++					    pra_log_lock_busy, pra_log_card_busy);
+ 				}
+ 			} else {
+ 				write_fails = 0;
+@@ -1333,9 +1378,13 @@
+  * sector: on a wedged card the next write_raw fails EBUSY after its bounded
+  * ready-poll (~1-2 s) and the caller reports the attempt - which is itself
+  * one line of forensics - instead of spinning 8192 times. */
++/* 0176: the block-copy loop WITHOUT the header write. The header's
++ * total must keep meaning "the periodic flusher fully flushed 0..total"
++ * - the ring accounting (and every pull comparison) relies on it - so
++ * partial flushes (strat's tail) must not touch it. The panic path
++ * keeps the full rewrite + header via pra_log_flush_locked. */
+ static int
+-pra_log_flush_locked(uint64_t start, uint64_t blocks, uint64_t total,
+-    uint32_t seq)
++pra_log_flush_tail_locked(uint64_t start, uint64_t blocks)
+ {
+ 	uint8_t sector[512];
+ 	int error = 0;
+@@ -1353,6 +1402,23 @@
+ 		error = pra_emmc_write_raw((uint32_t)(pra_log_erecovery_lba + 1u +
+ 		    block), sector);
+ 	}
++	return error;
++}
++
++static int
++pra_log_flush_locked(uint64_t start, uint64_t blocks, uint64_t total,
++    uint32_t seq)
++{
++	uint8_t sector[512];
++	int error = 0;
++
++	if (start >= PRA_LOG_SIZE / 512u) {
++		return EINVAL;
++	}
++	if (start + blocks > PRA_LOG_SIZE / 512u) {
++		blocks = PRA_LOG_SIZE / 512u - start;
++	}
++	error = pra_log_flush_tail_locked(start, blocks);
+ 	if (!error) {
+ 		struct pra_log_header h = {
+ 			.magic = { 'P', 'R', 'A', 'L', 'O', 'G', '1', '\0' },
+@@ -1411,8 +1477,8 @@
+ 		return;
+ 	}
+ 	pra_log_strat_flush_at = now;
+-	error = pra_log_flush_locked(start, blocks, total,
+-	    (uint32_t)pra_log_seq);
++	/* 0176: tail-only, header-less - see pra_log_flush_tail_locked. */
++	error = pra_log_flush_tail_locked(start, blocks);
+ 	printf("PRA LOG: strat flush %llu blocks total=%llu err=%d "
+ 	    "skipped=%llu\n",
+ 	    blocks, total, error, pra_log_strat_flush_skipped);
+@@ -2378,8 +2444,12 @@
+ 	bool is_read = (buf_flags(bp) & B_READ) != 0;
+ 	uint32_t cmds = 0;
+ 	uint64_t t0 = pra_emmc_stats ? mach_absolute_time() : 0;
+-	lck_mtx_lock(&pra_emmc_lock);
++	/* 0176: the lock is per sector/chunk now. A whole-request hold on a
++	 * slow card parked every strat caller on this mutex for minutes -
++	 * hours (the wedge) while the periodic flusher starved (rings 34-39).
++	 * The error break below stays OUTSIDE the locked section. */
+ 	for (uint32_t n = 0; n < count;) {
++		lck_mtx_lock(&pra_emmc_lock);
+ 		uint64_t pos = off + n;
+ 		uint32_t skip = pos & 511u;
+ 		uint32_t take = MIN(count - n, 512u - skip);
+@@ -2442,6 +2512,10 @@
+ 					    pra_emmc_multi_ladder[
+ 					    pra_emmc_multi_rung]);
+ 				}
++				/* 0176: this chunk path skips the per-sector tail of the
++				 * loop, so it must release the mutex the per-iteration
++				 * structure acquires at the top. */
++				lck_mtx_unlock(&pra_emmc_lock);
+ 				continue;
+ 			} else {
+ 				/* ANY failure counts, EBUSY included: a busy
+@@ -2497,13 +2571,32 @@
+ 				cmds++;
+ 			}
+ 		}
++		lck_mtx_unlock(&pra_emmc_lock);
+ 		if (error) {
+ 			break;
+ 		}
+ 		n += take;
+ 		buf_setresid(bp, count - n);
+ 	}
+-	lck_mtx_unlock(&pra_emmc_lock);
++	if (pra_log_lock_busy > pra_emmc_lock_busy_mark && count >= 64u * 512u) {
++		/* 0176: name the big requests while the flusher is starving -
++		 * the contention-unit evidence (audit C1). */
++		printf("PRA eMMC: %u-sector request lba=%u is_read=%d while "
++		    "flusher lockbusy=%llu card=%llu\n",
++		    (uint32_t)(count >> 9),
++		    (uint32_t)(pra_emmc_first_lba + off / 512u), is_read,
++		    pra_log_lock_busy, pra_log_card_busy);
++		pra_emmc_lock_busy_mark = pra_log_lock_busy + 16;
++	}
++	if (++pra_emmc_req_count % 128u == 0u) {
++		/* 0176: the tail flush, ONCE PER 128 REQUESTS. The lock is
++		 * re-acquired here so the strat_flush contract (called with
++		 * pra_emmc_lock held) holds; bounded work - the tail flush
++		 * stops at the first failed block. */
++		lck_mtx_lock(&pra_emmc_lock);
++		pra_log_strat_flush(true);
++		lck_mtx_unlock(&pra_emmc_lock);
++	}
+ 	buf_unmap(bp);
+ 	pra_emmc_note_io(count - buf_resid(bp), cmds, t0, is_read);
+ done:
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -76,6 +76,7 @@
+ #include <ipc/ipc_pset.h>
+ #include <ipc/ipc_machdep.h>
+ 
++#include <kern/clock.h>
+ #include <kern/ipc_tt.h>
+ #include <kern/task.h>
+ #include <kern/thread.h>
+@@ -1018,7 +1019,17 @@
+ 		slide = sr->sr_slide;
+ 		vm_shared_region_deallocate(sr);
+ 	}
+-	printf("SMP %s[%d] slide 0x%llx mh 0x%llx\n", name, pid, slide, task->mach_header_vm_address);
++	/* 0176: the wall clock next to the per-process header - the H2
++ * never-redrawn-vs-frozen discriminator (boots #4/#5 rendered 4:07 vs
++ * boots #1-#3/#6 at 4:08; no in-boot advance). Also measures the real
++ * timebase scale against the calendar. clock_sec_t/clock_usec_t are
++ * the prototype's own types (clock.h:51-57 - usec is 32-bit). */
++	clock_sec_t cal_s = 0;
++	clock_usec_t cal_us = 0;
++	clock_get_calendar_microtime(&cal_s, &cal_us);
++	printf("SMP %s[%d] slide 0x%llx mh 0x%llx cal=%llu.%06llu\n",
++	    name, pid, slide, task->mach_header_vm_address,
++	    (uint64_t)cal_s, (uint64_t)cal_us);
+ 
+ 	task_lock(task);
+ 	queue_iterate(&task->threads, thread, thread_t, task_threads) {

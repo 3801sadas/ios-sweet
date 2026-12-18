@@ -1,0 +1,159 @@
+pra: 0213 - LPM3 IPC: power the G3D domain and clock the GPU before the first read
+
+WHY (T33-T35, work/GPU-LPM3-PLAN.md): every GPU register read aborts with
+esr 0x96000210, DFSC 0x10 = FSC_SYNC_EXT_ABORT (proc_reg.h:1783) - a
+SYNCHRONOUS EXTERNAL ABORT from the bus, i.e. the G3D power/clock domain is
+OFF (the earlier "translation fault level 0" reading was a decode error;
+the mapping is exonerated - the arena reads through the same late io_submap
+path). On hi6250 the domain and clk_g3d are managed by the LPM3 MCU over the
+HiIPCV230 mailbox at 0xe896b000. The vendor kernel (a full git tree with a
+sparse checkout at huawei/hi6250-kernel) has the driver and the message
+format: drivers/hisi/mailbox/hisi_mailbox/hisi_mailbox_dev.c,
+drivers/clk/hisi/clk-hi3xxx.c (set_rate_cmd[1] = rate/1000000), the DTS
+allocation table (mailbox-13 CLOCK, mailbox-14 IP_REGULATOR, dst LPM3 = 3)
+and the powerip/clock nodes (g3d enable step 0x00030004, clk set-rate
+0x0003030A).
+
+WHAT: a minimal synchronous sender in prague_gpu.c, run once in pg_bringup
+before the first MMIO read:
+- map 0xe896b000; write the unlock key 0x1ACCE551 to 0xA00 until it reads 0
+  (the hi3660/mainline and vendor lock model);
+- occupy the channel (MODE IDLE bit, set SOURCE bit, verify it sticks);
+- IMASK all-masked (no IRQ reaches the AP - we poll MODE ACK instead),
+  DST = LPM3 bit, MODE = automatic ack, DATA0/1 = the 2-word message,
+  SEND = source bit;
+- poll MODE ACK up to 300 ms (the vendor's MAILBOX_AUTOACK_TIMEOUT), then
+  report and continue - a timeout is printed, never retried forever.
+Messages: ch 14 (source GIC_2) {0x00030004, 0x00} = g3d regulator enable;
+ch 13 (source GIC_1) {0x0003030A, 120} = clk_g3d 120 MHz (the lowest OPP;
+the domain is left at the bootloader's rate otherwise).
+
+SAFETY: the two commands are the vendor DTS's own steps for this GPU; no
+other rail/channel is touched; the mailbox is unused by any other XNU driver
+(grep: no HiIPCV230/hisi_ipc in xnu-src). The register offsets and sequence
+are from the vendor driver, not guessed. A wrong-message hang would need a
+power cycle - the prints before each access bound what the ring can show.
+
+MARKER: 'PRAGPU: lpm3' (one line per message with the ack state).
+
+READOUT (must be able to fail): both `ack ok` = the LPM3 transport works;
+then SHADER_PRESENT_LO answers (nonzero) = the domain was the only blocker
+(continue the bring-up) / still an external abort = the enable alone is not
+enough (voltage or another gate) / a hang after SEND = wrong message.
+
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -222,6 +222,103 @@
+ }
+ 
+ /*
++ * 0213: LPM3 IPC - on hi6250 the G3D power domain and clk_g3d are managed by
++ * the LPM3 MCU through the HiIPCV230 mailbox at 0xe896b000 (vendor DTS
++ * hisi_6250_ipc.dtsi; the driver is hi6250-kernel
++ * drivers/hisi/mailbox/hisi_mailbox/hisi_mailbox_dev.c). Without it every GPU
++ * register access returns a synchronous external abort (T33-T35). Channel 13
++ * = CLOCK (source GIC_1), channel 14 = IP_REGULATOR (source GIC_2); both
++ * target LPM3 (dst bit 3). Messages are 2 words: {ipc cmd, arg}.
++ */
++#define PG_LPM3_PA      0xe896b000u
++#define PG_LPM3_LOCK    0xa00u
++#define PG_LPM3_UNLOCK  0x1acce551u
++#define PG_IPC_SRC      0x00u
++#define PG_IPC_DST      0x04u
++#define PG_IPC_MODE     0x10u
++#define PG_IPC_IMASK    0x14u
++#define PG_IPC_ICLR     0x18u
++#define PG_IPC_SEND     0x1cu
++#define PG_IPC_DATA(i)  (0x20u + (i) * 4u)
++#define PG_IPC_IDLE     (1u << 4)
++#define PG_IPC_ACK      (1u << 7)
++#define PG_LPM3_DST     3u
++#define PG_CH_CLOCK     13u
++#define PG_CH_REG       14u
++
++static vm_offset_t g_lpm3;
++
++static uint32_t
++pg_ipc_rd(uint32_t off)
++{
++	uint32_t v = *(volatile uint32_t *)(g_lpm3 + off);
++	__asm__ volatile ("dmb oshld" ::: "memory");
++	return v;
++}
++
++static void
++pg_ipc_wr(uint32_t off, uint32_t v)
++{
++	*(volatile uint32_t *)(g_lpm3 + off) = v;
++	__asm__ volatile ("dsb oshst" ::: "memory");
++}
++
++static bool
++pg_lpm3_send(unsigned ch, unsigned src, const char *what, uint32_t w0, uint32_t w1)
++{
++	uint32_t base = ch * 0x40, mode = 0;
++	int i;
++
++	if (!g_lpm3) {
++		g_lpm3 = ml_io_map(PG_LPM3_PA, 0x1000);
++	}
++	if (!g_lpm3) {
++		printf("PRAGPU: lpm3 map failed\n");
++		return false;
++	}
++	pg_ipc_wr(PG_LPM3_LOCK, PG_LPM3_UNLOCK);
++	for (i = 0; i < 3 && pg_ipc_rd(PG_LPM3_LOCK) != 0; i++) {
++		pg_msleep(1);
++		pg_ipc_wr(PG_LPM3_LOCK, PG_LPM3_UNLOCK);
++	}
++	if (pg_ipc_rd(PG_LPM3_LOCK) != 0) {
++		printf("PRAGPU: lpm3 unlock failed (%#x)\n", pg_ipc_rd(PG_LPM3_LOCK));
++		return false;
++	}
++	for (i = 0; i < 10; i++) {
++		mode = pg_ipc_rd(base + PG_IPC_MODE);
++		if (mode & PG_IPC_IDLE) {
++			pg_ipc_wr(base + PG_IPC_SRC, 1u << src);
++			if (pg_ipc_rd(base + PG_IPC_SRC) & (1u << src)) {
++				break;
++			}
++		}
++		pg_msleep(1);
++	}
++	if (i == 10) {
++		printf("PRAGPU: lpm3 ch %u occupy failed (mode %#x)\n", ch, mode);
++		return false;
++	}
++	pg_ipc_wr(base + PG_IPC_IMASK, ~0u);          /* no IRQ to the AP */
++	pg_ipc_wr(base + PG_IPC_DST, 1u << PG_LPM3_DST);
++	pg_ipc_wr(base + PG_IPC_MODE, 1u);            /* automatic ack */
++	pg_ipc_wr(base + PG_IPC_DATA(0), w0);
++	pg_ipc_wr(base + PG_IPC_DATA(1), w1);
++	pg_ipc_wr(base + PG_IPC_SEND, 1u << src);
++	for (i = 0; i < 300; i++) {
++		if (pg_ipc_rd(base + PG_IPC_MODE) & PG_IPC_ACK) {
++			break;
++		}
++		pg_msleep(1);
++	}
++	mode = pg_ipc_rd(base + PG_IPC_MODE);
++	pg_ipc_wr(base + PG_IPC_ICLR, 1u << src);
++	printf("PRAGPU: lpm3 %s ch %u cmd %#x %#x -> %s (mode %#x)\n",
++	    what, ch, w0, w1, (i < 300) ? "ack ok" : "ACK TIMEOUT", mode);
++	return i < 300;
++}
++
++/*
+  * Stage 2 (pragpu=2): power L2, shader core 0 and the tiler, then run a
+  * WRITE_VALUE job on JS1 in AS0 - the herolte 0226 recipe, register for
+  * register. The private DRAM block must be a range the XNU kernel does not
+@@ -711,6 +808,8 @@
+ 		return false;
+ 	}
+ 	g_test_pa = arena;
++	pg_lpm3_send(PG_CH_REG, 1u, "g3d enable", 0x00030004u, 0x00u);
++	pg_lpm3_send(PG_CH_CLOCK, 0u, "g3d 120MHz", 0x0003030Au, 120u);
+ 	pg_map_diag("gpu0", g_gpu_pages[0] + 0x100);
+ 	pg_map_diag("arena", g_mem);
+ 	pg_map_diag("scr", pg_scr);

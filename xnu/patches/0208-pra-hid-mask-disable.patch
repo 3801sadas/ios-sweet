@@ -1,0 +1,115 @@
+pra: 0208 - mask-only discriminator: 0202 minus the Will/DidUpdateMask writes
+(child + collection), host-state advertisement KEPT
+
+Provenance (T29, work/boots.md): C1-1gb (0207 stack, 1024 MiB window) reached
+userspace and tracev3 boot 608A4413EAF54D6A84188C3A7E0E2D6E decoded to 1,757
+'ignoring subevent with nonzero didUpdateMask' guard drops + 611 'ignoring
+touch event ((backlight dim/off))' drops; the user reported the bottom-edge
+swipes dead and the home screen NOT reached. backboardd's guard (@0xcd925 in
+the T21-era binary) drops any subevent whose DidUpdateMask is nonzero; 0202
+set that mask (child + collection) to satisfy the guard's inverse expectation.
+T22/T21c - the boots where the swipe worked - ran with NO masks set (the
+T21-era state 0202 changed). 0208 is the mask-only discriminator: 0202 minus
+the four Will/DidUpdateMask writes, everything else 0202 added KEPT (host-state
+keys published, the setElementValue accept net, the keyvalue log,
+SurfaceDimensions). If 0208's swipe works, the 0202 mask was the cause.
+
+BASE safety (HANDOFF_2026-12-07.md section 4.2, re-verified 2026-12-08):
+0203 touches SweetFramebuffer.cpp only, 0204 lock_ticket.c only, 0205
+bsd/dev/pra_touch.c only (its SweetHID.cpp mentions are comments), 0207
+SweetFramebuffer.cpp only - so the post-0207 SweetHID.cpp is byte-identical to
+the post-0202 one, which is work/0202/SweetHID-post0202.cpp (round-trip proof:
+pre0202 + 0202 via patch -p1 --fuzz=0, cmp rc=0). This patch's pre-image is
+that file; the hunks were generated with git diff against it, so the context
+is byte-exact (tabs included).
+
+WHAT CHANGES (SweetHIDTouch::touch() only, two regions):
+ 1. child region: REMOVE the two setIntegerValue(Will/DidUpdateMask, umask)
+    writes; KEEP the umask computation and 'cumask |= umask;' (the marker
+    below references cumask; deleting the arithmetic would leave the variables
+    unused and can break -Werror).
+ 2. collection region: REMOVE the two setIntegerValue(Will/DidUpdateMask,
+    cumask) writes; KEEP the cumask |= computation; REWRITE the marker to
+       SWEET HID: digitizer update masks set=0 (0208 DISABLED, cumask=%#x)
+    which keeps the 0202 substring 'digitizer update masks set' (the xnu.yml
+    assert still passes) and adds '0208 DISABLED' + the would-be value.
+
+The event shape otherwise returns to the T22/T21c state: Will/DidUpdateMask
+are never written, so they stay 0 on children and on the collection. The
+guard that dropped 1,757 subevents in T29 reads that mask, so the drops fall
+to ~0 BY CONSTRUCTION - that readout proves only that 0208 applied, NOT
+causation. The ONLY informative signal is the swipe behavior; the readouts
+are pre-registered (falsifiable) in work/0208-READOUT.md. A dead swipe here
+does NOT exonerate the mask+advertisement COMBINATION (0202 bundles the mask
+with the advertisement, accept net and SurfaceDimensions, all kept) and does
+not touch the separate backlight rejection path (611 T29 drops).
+
+0209-pra-hoststate-revert.patch (the FULL 0202 revert - the second
+discriminator) is written and HELD in work/0209-hold/; it is an ALTERNATIVE
+to 0208, not a sequence: build/flash it ONLY if 0208's swipe is dead, by
+swapping it in for 0208 in xnu/patches/ (see its header for the swap-in
+steps, including the xnu.yml assert edits the swap requires).
+
+MARKERS (contiguous substrings of single format literals - the 0201 lesson;
+verified against the built kernel by the workflow asserts):
+    'hoststate keys published'                     - 0202, KEPT by 0208
+    '-> accepted (was %u set %d)'                  - 0202, KEPT by 0208
+    'keyvalue %s = %u'                             - 0202, KEPT by 0208
+    'digitizer update masks set=0 (0208 DISABLED'  - 0208 (replaces the 0202
+        'digitizer update masks set' marker; the xnu.yml:385 substring assert
+        still passes because the new string contains it)
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -867,18 +867,18 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 		child->setIntegerValue(kIOHIDEventFieldDigitizerEventMask, mask);
+ 		child->setIntegerValue(kIOHIDEventFieldDigitizerIsDisplayIntegrated, TRUE);
+ 		/*
+-		 * 0202: backboardd ignores "subevent with nonzero didUpdateMask
+-		 * (on parent event with zero didUpdateMask)" (@0xcd925 in the
+-		 * T21-era binary): the collection's mask must be nonzero whenever
+-		 * a child's is. Set Will/DidUpdateMask from the fields actually
+-		 * written here (synchronous, so will == did).
++		 * 0208: mask-only discriminator - the 0202 Will/DidUpdateMask writes
++		 * are REMOVED here and at the collection (below), restoring the
++		 * T22/T21c "no masks set" state in which the swipe worked, while
++		 * KEEPING the 0202 host-state advertisement, accept-net and
++		 * SurfaceDimensions. The umask is still computed and folded into
++		 * cumask: the collection marker prints cumask, and an unused
++		 * variable can break -Werror.
+ 		 */
+ 		UInt32 umask = kIOHIDDigitizerEventUpdateXMask | kIOHIDDigitizerEventUpdateYMask |
+ 		    kIOHIDDigitizerEventUpdateTouchMask | kIOHIDDigitizerEventUpdateRangeMask |
+ 		    kIOHIDDigitizerEventUpdateEventMaskMask | kIOHIDDigitizerEventUpdateIdentityMask |
+ 		    kIOHIDDigitizerEventUpdateIndexMask | kIOHIDDigitizerEventUpdateIsDisplayIntegratedMask;
+-		child->setIntegerValue(kIOHIDEventFieldDigitizerWillUpdateMask, umask);
+-		child->setIntegerValue(kIOHIDEventFieldDigitizerDidUpdateMask, umask);
+ 		cumask |= umask;
+ 		collection->appendChild(child);
+ 		child->release();
+@@ -896,18 +896,19 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 	collection->setIntegerValue(kIOHIDEventFieldDigitizerTouch, any);
+ 	collection->setIntegerValue(kIOHIDEventFieldDigitizerEventMask, cmask);
+ 	collection->setIntegerValue(kIOHIDEventFieldDigitizerButtonMask, any ? 1 : 0);
+-	/* 0202: the parent's update mask = its own fields | every child's, so
+-	 * it is nonzero whenever any child's is (the @0xcd925 check). */
++	/* 0208: mask-only discriminator - the collection Will/DidUpdateMask
++	 * writes are REMOVED; the cumask arithmetic is kept and printed by the
++	 * marker below (an unused variable can break -Werror). The marker keeps
++	 * the 0202 substring "digitizer update masks set" (the xnu.yml assert
++	 * still passes) and adds "0208 DISABLED". */
+ 	cumask |= kIOHIDDigitizerEventUpdateCollectionMask | kIOHIDDigitizerEventUpdateXMask |
+ 	    kIOHIDDigitizerEventUpdateYMask | kIOHIDDigitizerEventUpdateRangeMask |
+ 	    kIOHIDDigitizerEventUpdateTouchMask | kIOHIDDigitizerEventUpdateEventMaskMask |
+ 	    kIOHIDDigitizerEventUpdateButtonMaskMask | kIOHIDDigitizerEventUpdateIsDisplayIntegratedMask;
+-	collection->setIntegerValue(kIOHIDEventFieldDigitizerWillUpdateMask, cumask);
+-	collection->setIntegerValue(kIOHIDEventFieldDigitizerDidUpdateMask, cumask);
+ 	static bool updMasksLogged;
+ 	if (!updMasksLogged) {
+ 		updMasksLogged = true;
+-		IOLog("SWEET HID: digitizer update masks set\n");
++		IOLog("SWEET HID: digitizer update masks set=0 (0208 DISABLED, cumask=%#x)\n", (unsigned)cumask);
+ 	}
+ 	IOLockUnlock(fLock);
+ 

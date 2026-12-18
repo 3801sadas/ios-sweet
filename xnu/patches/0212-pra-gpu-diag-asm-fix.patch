@@ -1,0 +1,43 @@
+pra: 0212 - fix the 0211 diagnostic: ';' is a comment in Apple arm64 asm
+
+WHY (T35, work/boots.md T35 outcome): 0211 was supposed to read PAR_EL1 after
+AT S1E1R for gpu0/arena/scr/decon. The CI kernel's _pg_bringup contains the
+`at` instructions but NO `mrs PAR_EL1` / `mrs TCR_EL1` anywhere (byte-level
+check: at s1e1r,x8 = d5087808 followed directly by ubfx), so the printed
+"par"/"tcr"/"fst" values were STALE registers (e.g. gpu0's "par 0x31000000"
+is just x9 still holding the arena boot-arg). Root cause, reproduced locally
+(clang -target arm64-apple-darwin -S): in Apple arm64 assembly ';' starts a
+COMMENT, so the template assembled as `at s1e1r, xN` with the rest commented
+out. The T35 AT lines are therefore NOT evidence about any VA. What T35 DID
+prove: the arena read through the same late io_submap path works
+(`arena[0] 0xa5000024`) while the first GPU read still faults (esr
+0x96000210, level-0 translation fault, far = page 0 kva + 0x100).
+
+WHAT: the same diagnostic with newline-separated statements (verified by a
+local clang -S: all of at/isb/mrs par_el1/mrs tcr_el1 emit) and a format
+string that names PAR/TCR/TTBR1 explicitly (the xnu.yml assert greps the
+PAR part, so a silently-skipped 0212 fails CI).
+
+MARKER: 'PRAGPU DIAG: %s va %#llx PAR' (printf format, pg_map_diag).
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -210,12 +210,14 @@
+ {
+ 	uint64_t par, tcr, ttbr1;
+ 
+-	__asm__ volatile ("at s1e1r, %2; isb; mrs %0, par_el1; mrs %1, tcr_el1"
++	/* 0212: ';' is a COMMENT in Apple arm64 asm - T35's template assembled
++	 * only the `at` and the printed PAR/TCR were stale registers. Newlines. */
++	__asm__ volatile ("at s1e1r, %2\n isb\n mrs %0, par_el1\n mrs %1, tcr_el1"
+ 	    : "=r"(par), "=r"(tcr) : "r"(va));
+ 	__asm__ volatile ("mrs %0, ttbr1_el1" : "=r"(ttbr1));
+-	printf("PRAGPU DIAG: %s va %#llx AT %s fst %#llx par %#llx tcr %#llx ttbr1 %#llx\n",
+-	    tag, (unsigned long long)va, (par & 1) ? "FAULT" : "ok",
+-	    (unsigned long long)((par >> 1) & 0x3f), (unsigned long long)par,
++	printf("PRAGPU DIAG: %s va %#llx PAR %#llx %s fst %#llx TCR %#llx TTBR1 %#llx\n",
++	    tag, (unsigned long long)va, (unsigned long long)par,
++	    (par & 1) ? "FAULT" : "ok", (unsigned long long)((par >> 1) & 0x3f),
+ 	    (unsigned long long)tcr, (unsigned long long)ttbr1);
+ }
+ 

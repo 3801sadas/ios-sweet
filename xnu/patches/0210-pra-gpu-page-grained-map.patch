@@ -1,0 +1,146 @@
+pra: 0210 - GPU register map page-grained + per-page telemetry (the T33 fix candidate)
+
+WHY (T33, work/boots.md T33 outcome + work/T33-GPU-READOUT.md §5): T33
+kernel-panicked with a data abort inside pg_bringup at the FIRST GPU register
+read. Symbolicated against the CI kernel's own symtab (keepsyms=1, zero
+slide): pc = _pg_bringup+0xec, lr = _pg_bringup+0xb8, caller =
+_sleh_synchronous_sp1; esr 0x96000210; far = x8+0x100 with SHADER_PRESENT_LO
+= 0x100 => the faulting instruction is pg_rd(g_gpu, SHADER_PRESENT_LO) on
+0171's single-call ml_io_map(0xe8970000, 0x4000) mapping - non-NULL (it passed
+the NULL check) but translation-faulting on first access. x9 = 0x31000000 =
+the pragpu_pa arena local; the ARENA mapping did NOT fault. A translation
+fault is a page-table-level failure (a powered-off block bus-aborts, it does
+not translation-fault) => the mapping MECHANISM is the prime suspect, not
+(yet) the power state. Every working device mapping on this kernel is small
+or page-grained: DECON ml_io_map(0x12860000, 0x1000) (SweetFramebuffer.cpp,
+the display works), eMMC ml_io_map(base, max(reg,0x1000)) (pra_sdhci.c, eMMC
+works), and the donor-proven herolte Mali mapping is page-grained (0234:
+ml_io_map(pa & ~0xfffull, 0x1000)). 0171's single-call 0x4000 window is the
+outlier.
+
+WHAT: map the GPU register window page by page (herolte style); print each
+page's map VA BEFORE any access (marker 'PRAGPU: map page', asserted in
+xnu.yml), so a fault names the page; resolve pg_rd/pg_wr through the page
+table when the base is the GPU base (a page that failed to map reads as
+0xffffffff / drops its writes instead of faulting); both GPU mapping sites
+(pg_bringup + the stage-2 job path) go through pg_map_gpu(). If page 0 still
+faults on first read, the mapping approach is cleared and the LPM3-IPC
+power/clock path (research/driver-specs/prague-gpu-feasibility.md) is the
+next patch.
+
+PRE-IMAGE SAFETY: prague_gpu.c was created by 0171 and NO later patch touches
+it (verified 2026-12-08: no `diff --git ... prague_gpu.c` hunk in 0172..0208;
+the 0201/0202 mentions are header comments only). The contexts below are the
+0171-added lines verbatim. The g_gpu/g_mem declarations move to the top of
+the file so pg_rd/pg_wr/pg_map_gpu can reference them (C declaration order);
+the old declaration site keeps its comment with a note.
+
+MARKER: 'PRAGPU: map page' (printf per page at map time).
+VERIFICATION: git apply --check + GNU patch -p1 --fuzz=0 --dry-run against a
+reconstructed post-0171 single-file tree, both rc=0 (the CI zero-skip guard
++ the new xnu.yml assert are the authoritative gates).
+
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -58,6 +58,12 @@
+ /* From the vendor DT (see the header comment). */
+ #define PG_GPU_PA       0xe8970000u
+ #define PG_GPU_BYTES    0x4000u
++#define PG_GPU_PAGES    (PG_GPU_BYTES / 0x1000)
++
++/* 0210: shared state moved up so pg_rd/pg_wr/pg_map_gpu can reference it
++ * (T33 fix: the GPU register window is mapped page by page, below). */
++static vm_offset_t g_gpu, g_mem;
++static vm_offset_t g_gpu_pages[PG_GPU_PAGES];
+ 
+ /* Mali Midgard register offsets (identical on T880 herolte 0225; the
+  * register block is architectural across Midgard v4/v5). */
+@@ -108,10 +114,26 @@
+ 	return now > start ? now - start : 0;
+ }
+ 
++/* 0210: resolve a GPU register offset through the page-grained map; 0 when
++ * that page failed to map (a dead page must read as all-1s, never fault). */
++static vm_offset_t
++pg_gpu_va(uint32_t off)
++{
++	unsigned i = off >> 12;
++	if (i >= PG_GPU_PAGES || g_gpu_pages[i] == 0) {
++		return 0;
++	}
++	return g_gpu_pages[i] + (off & 0xfff);
++}
++
+ static uint32_t
+ pg_rd(vm_offset_t base, uint32_t off)
+ {
+-	uint32_t v = *(volatile uint32_t *)(base + off);
++	vm_offset_t va = (base == g_gpu) ? pg_gpu_va(off) : base + off;
++	if (va == 0) {
++		return 0xffffffffu;
++	}
++	uint32_t v = *(volatile uint32_t *)(va);
+ 	__asm__ volatile ("dmb oshld" ::: "memory");
+ 	return v;
+ }
+@@ -161,6 +183,30 @@
+ }
+ 
+ /*
++ * 0210: map the GPU register window page by page, herolte 0234 style
++ * (ml_io_map(pa & ~0xfffull, 0x1000) per page). T33 panicked with a kernel
++ * data abort on the FIRST read through 0171's single-call 0x4000 mapping
++ * (_pg_bringup+0xec; far = g_gpu+0x100 = SHADER_PRESENT_LO; x9 = the
++ * pragpu_pa arena local; the arena mapping itself did NOT fault) - every
++ * working device mapping on this kernel is small or page-grained: DECON
++ * ml_io_map(0x12860000, 0x1000), eMMC ml_io_map(base, max(reg,0x1000)),
++ * and herolte's proven Mali mapping. Each page's kva is printed BEFORE any
++ * access, so a fault names the page.
++ */
++static bool
++pg_map_gpu(void)
++{
++	for (unsigned i = 0; i < PG_GPU_PAGES; i++) {
++		g_gpu_pages[i] = ml_io_map(PG_GPU_PA + i * 0x1000, 0x1000);
++		printf("PRAGPU: map page %u pa %#llx -> kva %#llx\n", i,
++		    (unsigned long long)(PG_GPU_PA + i * 0x1000),
++		    (unsigned long long)g_gpu_pages[i]);
++	}
++	g_gpu = g_gpu_pages[0];
++	return g_gpu != 0;
++}
++
++/*
+  * Stage 2 (pragpu=2): power L2, shader core 0 and the tiler, then run a
+  * WRITE_VALUE job on JS1 in AS0 - the herolte 0226 recipe, register for
+  * register. The private DRAM block must be a range the XNU kernel does not
+@@ -237,8 +283,8 @@
+ #define PG_PANEL_H      1920u
+ #define PG_FB_STRIDE    (PG_PANEL_W * 4u)
+ 
+-/* Shared state for stages 2-3: mapped by the stage-2 job entry. */
+-static vm_offset_t g_gpu, g_mem;
++/* Shared state for stages 2-3: mapped by the stage-2 job entry (the
++ * declarations moved to the top of the file by 0210). */
+ static uint64_t g_test_pa;
+ 
+ /* Serializes the GPU between the present path (0005), the PragueGPU user
+@@ -639,7 +685,7 @@
+ 		return false;
+ 	}
+ 	if (!g_gpu) {
+-		g_gpu = ml_io_map(PG_GPU_PA, PG_GPU_BYTES);
++		pg_map_gpu();
+ 	}
+ 	if (!g_mem) {
+ 		g_mem = ml_io_map(arena, PG_TEST_BYTES);
+@@ -1428,7 +1474,7 @@
+ 		return;
+ 	}
+ 	if (!g_gpu) {
+-		g_gpu = ml_io_map(PG_GPU_PA, PG_GPU_BYTES);
++		pg_map_gpu();
+ 	}
+ 	if (!g_mem) {
+ 		g_mem = ml_io_map(test_pa, PG_TEST_BYTES);

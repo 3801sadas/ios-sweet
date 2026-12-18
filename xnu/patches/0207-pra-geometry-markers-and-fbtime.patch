@@ -1,0 +1,101 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index c9a1a98..b7ddcf2 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -96,6 +96,20 @@ enum {
+  */
+ #define SWEET_FB_LOGICAL_W              1125
+ #define SWEET_FB_LOGICAL_H              2436
++/*
++ * 0207: the kernel timebase. mach_absolute_time() counts the architected
++ * cp15 timer, whose rate the ADT publishes as "timebase-frequency" and
++ * whose live rate is 1.92 MHz (tools/mkadt_pra.py TIMEBASE; the live
++ * dmesg says "Architected cp15 timer(s) running at 1.92MHz"; the eMMC
++ * telemetry in 0164 divides by 1920000 for its 10 s window).
++ *
++ * The donor's SweetFramebuffer used 26,000,000 here - the DREAMLTE
++ * board's rate. On PRA that made the present throttle 13.54x too slow:
++ * sweetfb_hz=10 asked for 10 presents/s and got 0.74 (a 1.354 s gap
++ * instead of 100 ms), and sweetfb_hz=0 still meant 0.226 s (4.43/s).
++ */
++#define SWEET_FB_TIMEBASE_HZ            1920000ULL
++#define SWEET_FB_TICKS_PER_MS           (SWEET_FB_TIMEBASE_HZ / 1000ULL)  /* 1920 */
+ #define SWEET_FB_FORMAT_BGRA            0x42475241
+ 
+ class IOMobileFramebuffer : public IOService {
+@@ -140,6 +154,10 @@ public:
+ 	IOLock       *fPresentLock;   /* one panel copy at a time */
+ 	uint64_t      fLastPresent;   /* mach_absolute_time of the last copy */
+ 	uint64_t      fMinGap;        /* 1/hz in timebase ticks */
++	bool          fFbTime;        /* 0207: sweetfbtime=1 - time present() */
++	uint64_t      fFbTimeCount;   /* 0207: presents timed */
++	uint64_t      fFbTimeTotal;   /* 0207: ticks spent in present() */
++	bool          fGeomLogged;    /* 0207: the geometry marker was printed */
+ 
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void addClient(IOMobileFramebufferUserClient *client);
+@@ -248,7 +266,19 @@ AppleCLCD::start(IOService *provider)
+ 	uint32_t hz = 10;
+ 	PE_parse_boot_argn("sweetfb_hz", &hz, sizeof(hz));
+ 	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
+-	fMinGap = 26000000ULL / (hz == 0 ? 60 : hz);     /* 26 MHz timebase */
++	/*
++	 * 0207: the gap is in TIMEBASE TICKS, and PRA's timebase is 1.92 MHz
++	 * (SWEET_FB_TIMEBASE_HZ), not the donor board's 26 MHz. With the
++	 * donor's constant sweetfb_hz=10 meant a 1.354 s gap (0.74 presents
++	 * per second) and sweetfb_hz=0 still meant 0.226 s (4.43/s).
++	 */
++	fMinGap = SWEET_FB_TIMEBASE_HZ / (hz == 0 ? 60 : hz);
++	uint32_t fbtime = 0;
++	PE_parse_boot_argn("sweetfbtime", &fbtime, sizeof(fbtime));
++	fFbTime = (fbtime != 0);
++	fFbTimeCount = 0;
++	fFbTimeTotal = 0;
++	fGeomLogged = false;
+ 	fPresentLock = IOLockAlloc();
+ 	if (fPresentLock == NULL) {
+ 		return false;
+@@ -431,7 +461,24 @@ void
+ AppleCLCD::present(const uint8_t *rec)
+ {
+ 	uint32_t mask = get32(rec, 0x104);
++	uint64_t t0 = 0;
++
++	if (fFbTime) {
++		t0 = mach_absolute_time();
++	}
+ 	IOLockLock(fPresentLock);
++	/*
++	 * 0207: the geometry marker. start() runs before the pralog ring
++	 * exists (ring73 has no "AppleCLCD ..." line at all), so the adopted
++	 * geometry has to be printed from the FIRST present - which happens
++	 * long after the ring is alive - to be readable from a ring dump.
++	 */
++	if (!fGeomLogged) {
++		fGeomLogged = true;
++		IOLog("SWEET FB: panel %ux%u off %d,%d logical %ux%u dotpitch %u\n",
++		    fWidth, fHeight, (int)fOffX, (int)fOffY, fLogicalW, fLogicalH,
++		    (unsigned)SWEET_FB_DOT_PITCH);
++	}
+ #if defined(DREAMLTE)
+ 	sweet_fb_wait_frame_done();
+ #endif
+@@ -549,6 +596,18 @@ AppleCLCD::present(const uint8_t *rec)
+ 		}
+ 		s->release();
+ 	}
++	if (fFbTime) {
++		uint64_t dt = mach_absolute_time() - t0;
++		fFbTimeTotal += dt;
++		fFbTimeCount++;
++		if ((fFbTimeCount % 100) == 0) {
++			uint64_t avg = fFbTimeTotal / fFbTimeCount;
++			IOLog("SWEET FB: present avg %llu us over %llu, last %llu us\n",
++			    (unsigned long long)((avg * 1000ULL) / SWEET_FB_TICKS_PER_MS),
++			    (unsigned long long)fFbTimeCount,
++			    (unsigned long long)((dt * 1000ULL) / SWEET_FB_TICKS_PER_MS));
++		}
++	}
+ 	IOLockUnlock(fPresentLock);
+ }
+ 

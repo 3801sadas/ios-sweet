@@ -1,0 +1,100 @@
+pra: 0215 - unmask the LPM3 mailbox interrupt before the doorbell; print DEST/DATA state
+
+WHY (T38, work/boots.md: LPM3 never acked): 0213/0214 sent the G3D
+regulator-enable and clk_g3d set-rate messages but both channels timed out
+with MODE 0x41 (DESTINATION_STATUS 0x40 + automatic-ack config 0x01, no ACK
+0x80): the messages were posted and LPM3 never consumed them. The XNU send
+sequence matches the vendor hisi_mdev_hw_send (hisi_mailbox_dev.c:608-643) in
+every write - SRC occupy, DSET, MODE, DATA, SEND - except IMASK: 0213 writes
+~0 (all processor interrupts masked, comment "no IRQ to the AP"), while every
+implementation of this HiIPCV230 block unmasks the destination before the
+doorbell: the vendor writes ~BIT(des) for AUTO_ACK (hisi_mailbox_dev.c:617-622)
+or ~(BIT(src)|BIT(des)) for MANUAL_ACK, mainline hi3660-mailbox.c writes
+~BIT(dst_irq) ("Clear mask for destination interrupt") and TF-A hisi_ipc.c
+writes ~(source|SRC_LPM3). The IMASK bits are per-processor interrupt enables,
+so ~0 also masked LPM3's mailbox-13/14 interrupts (LPM3 NVIC 171/172,
+m3_interrupts.h:32-33): LPM3 never ran its ISR and the channel could not leave
+DEST. The AP has no GIC handler for SPI 192/193 (the PRA pe_fiq path is
+empty), so the AP's own bits stay masked and the driver keeps polling MODE.
+
+WHAT (one variable vs 0214: the IMASK value written before SEND):
+- IMASK = ~BIT(3) (unmask LPM3 only), exactly the vendor AUTO_ACK value.
+  No other write changes.
+- read-only: after the 300 ms poll print MODE, DSTATUS, DATA0 and DATA1, so a
+  timeout distinguishes "LPM3 never touched it" (DATA still our words) from
+  "LPM3 read and cleared it without acking" (DATA changed, MODE still DEST)
+  from a real ack (ACK set).
+
+MARKER: 'PRAGPU: lpm3' lines now carry 'dst' and 'data' fields
+(asserted in xnu.yml).
+
+READOUT (must be able to fail), ring85:
+- ACK 0x80 set on ch 14/13 and DATA changed from {w0,w1} = LPM3 consumed the
+  message: the IMASK mask was the blocker; the following GPU read then decides
+  whether the enable command alone is enough (external abort = it is not, and
+  0214's 12 s margin keeps the ack lines in the ring).
+- still ACK TIMEOUT but DATA != {w0,w1} or DSTATUS == 0: LPM3 read/cleared
+  without acking -> next: MANUAL_ACK (MODE 0, IMASK ~(src|dst)), read DATA,
+  then ICLR+SEND per hisi_mdev_clr_irq_and_ack.
+- still ACK TIMEOUT and DATA == {w0,w1}: LPM3 never reacted; this IMASK
+  hypothesis is REFUTED -> next probe is LPM3 liveness (SRAM 0xFFF403F8
+  magic + runtime counters at 0xFFF47700) before any protocol change.
+- 'modes/dstatus' garbage or 'lpm3 map failed': the mailbox mapping itself is
+  in question; stop and re-check the PA.
+
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -235,6 +235,7 @@ pg_map_diag(const char *tag, vm_offset_t va)
+ #define PG_LPM3_UNLOCK  0x1acce551u
+ #define PG_IPC_SRC      0x00u
+ #define PG_IPC_DST      0x04u
++#define PG_IPC_DSTAT    0x0cu
+ #define PG_IPC_MODE     0x10u
+ #define PG_IPC_IMASK    0x14u
+ #define PG_IPC_ICLR     0x18u
+@@ -266,7 +267,7 @@ pg_ipc_wr(uint32_t off, uint32_t v)
+ static bool
+ pg_lpm3_send(unsigned ch, unsigned src, const char *what, uint32_t w0, uint32_t w1)
+ {
+-	uint32_t base = ch * 0x40, mode = 0;
++	uint32_t base = ch * 0x40, mode = 0, dstat, d0, d1;
+ 	int i;
+ 
+ 	if (!g_lpm3) {
+@@ -299,7 +300,18 @@ pg_lpm3_send(unsigned ch, unsigned src, const char *what, uint32_t w0, uint32_t
+ 		printf("PRAGPU: lpm3 ch %u occupy failed (mode %#x)\n", ch, mode);
+ 		return false;
+ 	}
+-	pg_ipc_wr(base + PG_IPC_IMASK, ~0u);          /* no IRQ to the AP */
++	/*
++	 * 0215: unmask the destination (LPM3) interrupt. Every implementation of
++	 * this block does: the vendor driver writes ~BIT(des) for AUTO_ACK (or
++	 * ~(BIT(src)|BIT(des)) for MANUAL_ACK, hisi_mailbox_dev.c hw_send),
++	 * mainline hi3660-mailbox.c writes ~BIT(dst_irq) ("Clear mask for
++	 * destination interrupt") and TF-A hisi_ipc.c writes ~(source|SRC_LPM3)
++	 * ("mask the other cpus"). 0213's ~0 masked LPM3 too, so LPM3's mailbox
++	 * 13/14 ISR (NVIC 171/172) could never run and the message stayed in
++	 * DEST (mode 0x41). The AP's own bits stay masked: this driver polls
++	 * MODE and has no GIC handler.
++	 */
++	pg_ipc_wr(base + PG_IPC_IMASK, ~(1u << PG_LPM3_DST));
+ 	pg_ipc_wr(base + PG_IPC_DST, 1u << PG_LPM3_DST);
+ 	pg_ipc_wr(base + PG_IPC_MODE, 1u);            /* automatic ack */
+ 	pg_ipc_wr(base + PG_IPC_DATA(0), w0);
+@@ -312,9 +324,13 @@ pg_lpm3_send(unsigned ch, unsigned src, const char *what, uint32_t w0, uint32_t
+ 		pg_msleep(1);
+ 	}
+ 	mode = pg_ipc_rd(base + PG_IPC_MODE);
++	dstat = pg_ipc_rd(base + PG_IPC_DSTAT);
++	d0 = pg_ipc_rd(base + PG_IPC_DATA(0));
++	d1 = pg_ipc_rd(base + PG_IPC_DATA(1));
+ 	pg_ipc_wr(base + PG_IPC_ICLR, 1u << src);
+-	printf("PRAGPU: lpm3 %s ch %u cmd %#x %#x -> %s (mode %#x)\n",
+-	    what, ch, w0, w1, (i < 300) ? "ack ok" : "ACK TIMEOUT", mode);
++	printf("PRAGPU: lpm3 %s ch %u cmd %#x %#x -> %s (mode %#x dst %#x data %#x %#x)\n",
++	    what, ch, w0, w1, (i < 300) ? "ack ok" : "ACK TIMEOUT", mode,
++	    dstat, d0, d1);
+ 	return i < 300;
+ }
+ 

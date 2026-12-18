@@ -1,0 +1,70 @@
+pra: 0179 - answer AKS GetDeviceState with Unsupported (the daemon backoff)
+
+ring43 (boot T2's terminal phase): the daemons' AppleKeyStore
+GetDeviceState storm - contextstored x158, coreduetd x104, securityd x84,
+suggestd x44, SpringBoard x41, searchd x40 + a dozen more, each call
+returning kIOReturnSuccess with a stub state -> the callers retry in a
+loop -> launchd respawns the crashers (1,248 exec-xpcproxy lines; the boot
+died in the spawn churn and never reached the lock screen).
+
+The evidence-ranked fix: the error-returning callers back off (securityd's
+sel-10 calls return 0xe00002c7 and it called 84x vs contextstored's 158x
+at 0x0 - 2.4x fewer retries at the error), so GetDeviceState and
+GetExtDeviceState now return kIOReturnUnsupported - the same answer the
+default case gives unknown selectors. The daemon population backs off;
+the spawn churn collapses.
+
+Falsifier: if the churn volume is unchanged at the next boot (the exec
+line count vs ring43's 1,248), the retry loop is not error-driven and the
+next lever is the plist removals for the top callers (the H4 block,
+extended per the handoff addendum 3).
+
+No binary marker: a return-value change emits no string. The CI guards =
+the apply-phase grep for this patch's filename + the skip detector (the
+Build step, same commit - the 0176 lesson).
+--- a/iokit/Kernel/arm/SweetKeyStore.cpp
++++ b/iokit/Kernel/arm/SweetKeyStore.cpp
+@@ -50,6 +50,12 @@
+ 	kAKSAssertConsume    = 101,     /* aks_assert_consume */
+ };
+ 
++/* 0179: the unlock tracking - set by kAKSUnlockDevice/kAKSUnlockBag,
++ * read by the GetDeviceState gate (the pre-unlock daemons get
++ * Unsupported so their retry loop backs off; the post-unlock callers
++ * get the state). */
++static bool pra_aks_unlocked;
++
+ /* The system (device) bag handle. */
+ #define SWEET_AKS_SYSTEM_HANDLE 0
+ 
+@@ -189,6 +195,9 @@
+ 	case kAKSSetSystem:
+ 	case kAKSUnlockDevice:
+ 	case kAKSUnlockBag:
++		/* 0179: the unlock tracking (the GetDeviceState gate). */
++		pra_aks_unlocked = true;
++		break;
+ 	case kAKSLockBag:
+ 	case kAKSAssertHold:
+ 	case kAKSAssertDrop:
+@@ -224,7 +233,20 @@
+ 		break;
+ 	case kAKSGetDeviceState:
+ 	case kAKSGetExtDeviceState:
++		/* 0179: the daemons' GetDeviceState storm - contextstored x158,
++		 * coreduetd x104, securityd x84 per boot (ring43), each call
++		 * returning kIOReturnSuccess with a stub state -> the callers
++		 * retry in a loop and launchd respawns the crashers (1,248 exec
++		 * lines; boot T2 died in the spawn churn). Pre-unlock (the
++		 * unlock-tracking flag clear): answer Unsupported so the daemon
++		 * population backs off; post-unlock, the real callers get the
++		 * state (the round-2 K4b catch: the unconditional Unsupported
++		 * would break the post-unlock legitimate callers). */
+ 		args->scalarOutputCount = 0;
++		if (!pra_aks_unlocked) {
++			ret = kIOReturnUnsupported;
++			break;
++		}
+ 		ret = sweet_aks_device_state(args);
+ 		break;
+ 	default:

@@ -1,0 +1,61 @@
+pra: 0214 - preserve the LPM3 evidence: skip the read when the send fails, sleep past one log flush
+
+WHY (T37, work/boots.md): 0213 sent the G3D regulator-enable + clk set-rate
+over the LPM3 mailbox, then the GPU read STILL aborted (esr 0x96000210 =
+FSC_SYNC_EXT_ABORT, far = g_gpu + 0x100). But the LPM3 ack status is
+UNKNOWN: the panic flush failed (lock stuck / card busy) and ring83 carries
+NO PRAGPU lines at all - the prints are in the log buffer, the flusher (every
+10 s, pra_sdhci.c:17) never got to write them before the panic. The next
+boot must not lose that datum.
+T37 also gave the first REAL 0212 AT lines (photo): arena PAR 0x31000b00,
+scr 0x31100b00, decon 0x12860b00 - PA fields exactly the mapped addresses -
+and TCR 0x22a5192519 (T1SZ = 25, the 39-bit kernel space). The mapping path
+is fully exonerated.
+
+WHAT (two changes, no new LPM3 commands):
+- if either send fails (unlock / occupy / ack), print
+  'PRAGPU: present: lpm3 failed, GPU read skipped' and return false: the
+  selftest prints GPU not up, the boot continues, and the flusher persists
+  the lpm3 lines to the ring. No panic, no lost evidence.
+- if both sends ack, sleep 12 s (one flusher period + margin) BEFORE the
+  first GPU read: a still-aborting read then leaves the lpm3 lines in the
+  ring.
+
+MARKER: 'PRAGPU: present: lpm3 failed' (printf literal; asserted in xnu.yml).
+
+READOUT (must be able to fail), ring84:
+- 'lpm3 g3d enable ... ack ok' + 'lpm3 g3d 120MHz ... ack ok' + the read
+  aborts = the mailbox transport WORKS and the enable alone does not power
+  the block -> next: the remaining power pieces (lowpm gates
+  gt_pclk_g3d/gt_clk_g3dmt/gt_clk_g3d, or a voltage step) as the next
+  single-variable patch.
+- any 'ACK TIMEOUT' / 'occupy failed' / 'unlock failed' = the transport is
+  wrong -> fix it against the vendor driver
+  (hisi_mailbox_dev.c) before any further GPU reading.
+- no PRAGPU lines at all in ring84 = the flusher margin did not work ->
+  raise it or use the panic path.
+
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -808,8 +808,18 @@
+ 		return false;
+ 	}
+ 	g_test_pa = arena;
+-	pg_lpm3_send(PG_CH_REG, 1u, "g3d enable", 0x00030004u, 0x00u);
+-	pg_lpm3_send(PG_CH_CLOCK, 0u, "g3d 120MHz", 0x0003030Au, 120u);
++	bool lpm3_ok = pg_lpm3_send(PG_CH_REG, 1u, "g3d enable", 0x00030004u, 0x00u);
++	lpm3_ok = pg_lpm3_send(PG_CH_CLOCK, 0u, "g3d 120MHz", 0x0003030Au, 120u) && lpm3_ok;
++	if (!lpm3_ok) {
++		/* 0214: no ack = the domain cannot be on; the read would abort
++		 * anyway. Returning keeps the boot alive so the 10 s log flusher
++		 * writes the lpm3 lines to the ring (a panic flush loses them). */
++		printf("PRAGPU: present: lpm3 failed, GPU read skipped\n");
++		return false;
++	}
++	/* 0214: the panic flush loses the last ~10 s of prints; sleep past one
++	 * flusher period so a still-aborting read leaves them in the ring. */
++	pg_msleep(12000);
+ 	pg_map_diag("gpu0", g_gpu_pages[0] + 0x100);
+ 	pg_map_diag("arena", g_mem);
+ 	pg_map_diag("scr", pg_scr);

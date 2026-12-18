@@ -1,0 +1,71 @@
+pra: 0211 - GPU map diagnostics: is the T34 fault a page-table miss or the device?
+
+WHY (T34, work/boots.md T34 outcome): 0210 mapped the GPU window page by
+page and printed all four KVAs (0xfffffffa7f675000..78000), and the FIRST
+read (SHADER_PRESENT_LO = page 0 + 0x100) STILL faulted with esr 0x96000210
+= data abort, translation fault LEVEL 0, far = page 0 kva + 0x100. On this
+kernel T1SZ = 25 (39-bit kernel VA, 3-level walk from level 1), so a level-0
+translation fault is architecturally impossible if the walk used the kernel
+tables at all - and the same L0/L1 indices cover the working kernel text and
+stack. So the page-grained map did NOT by itself explain the fault, and the
+readout's "mapping approach cleared -> LPM3" branch is not proven yet: the
+next question is whether the PTE for the GPU page exists in the tables.
+
+WHAT (all printed BEFORE the first GPU read, same cmdline - the diagnostic
+is unconditional, so the T34 558 B cmdline is reused verbatim):
+- for gpu0 (page 0 + 0x100), the arena (g_mem), the scratch (pg_scr) and a
+  freshly late-mapped DECON page 0x12860000: AT S1E1R (the HARDWARE walk;
+  PAR_EL1 bit 0 = fault, FST names the reason) + TCR_EL1 + TTBR1_EL1.
+- a real read of the arena through the SAME late io_submap path
+  (arena[0]) - if that faults too, the late ml_io_map path is broken for
+  every device; if it works, the GPU page/PA specifically is the outlier.
+No DECON register is touched (only the AT walk on its VA).
+
+BRANCHES (pre-registered): AT faults for gpu0 but not for decon/arena/scr =
+the GPU page's PTE is missing while the same path works -> the pmap is
+rejecting/not installing the 0xe8970000 PA (next: walk the tables by hand /
+try the early pmap_map_bd path). AT succeeds for gpu0 = the PTE exists and
+the MMU can walk it -> the fault is not a page-table miss (TLB/device).
+arena[0] faults = the late io_submap path itself is broken at these VAs.
+
+MARKER: 'PRAGPU DIAG:' (printf per mapping + the arena read).
+
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -205,6 +205,20 @@
+ 	return g_gpu != 0;
+ }
+ 
++static void
++pg_map_diag(const char *tag, vm_offset_t va)
++{
++	uint64_t par, tcr, ttbr1;
++
++	__asm__ volatile ("at s1e1r, %2; isb; mrs %0, par_el1; mrs %1, tcr_el1"
++	    : "=r"(par), "=r"(tcr) : "r"(va));
++	__asm__ volatile ("mrs %0, ttbr1_el1" : "=r"(ttbr1));
++	printf("PRAGPU DIAG: %s va %#llx AT %s fst %#llx par %#llx tcr %#llx ttbr1 %#llx\n",
++	    tag, (unsigned long long)va, (par & 1) ? "FAULT" : "ok",
++	    (unsigned long long)((par >> 1) & 0x3f), (unsigned long long)par,
++	    (unsigned long long)tcr, (unsigned long long)ttbr1);
++}
++
+ /*
+  * Stage 2 (pragpu=2): power L2, shader core 0 and the tiler, then run a
+  * WRITE_VALUE job on JS1 in AS0 - the herolte 0226 recipe, register for
+@@ -695,6 +709,14 @@
+ 		return false;
+ 	}
+ 	g_test_pa = arena;
++	pg_map_diag("gpu0", g_gpu_pages[0] + 0x100);
++	pg_map_diag("arena", g_mem);
++	pg_map_diag("scr", pg_scr);
++	{
++		vm_offset_t dcon = ml_io_map(0x12860000, 0x1000);
++		pg_map_diag("decon", dcon);
++	}
++	printf("PRAGPU DIAG: arena[0] %#x\n", *(volatile uint32_t *)g_mem);
+ 	uint32_t all = pg_rd(g_gpu, SHADER_PRESENT_LO);
+ 	if (!pg_power(g_gpu, L2_PWRON_LO, L2_READY_LO, pg_rd(g_gpu, L2_PRESENT_LO), "L2") ||
+ 	    !pg_power(g_gpu, SHADER_PWRON_LO, SHADER_READY_LO, all, "all shader cores") ||

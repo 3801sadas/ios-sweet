@@ -1,0 +1,225 @@
+pra: 0205 - drive the REAL power button (hi6555c PMIC PONKEY)
+
+The phone's power button is dead in XNU: only the synthetic prapowerkey
+pair ever reached backboardd, so a keyless boot cannot be woken by hand
+and every touch test needs a fabricated key press. The button is not a
+GPIO - it is the PMIC's PONKEY block, and this patch polls it, debounces
+it and re-injects it through the same SweetHID button entry the synthetic
+key uses.
+
+PROVENANCE (all four facts read live from the running PRA-LX1, TWRP
+2026-11-28, /proc/device-tree; the DTB is the device's own):
+ - /proc/bus/input/devices: hisi_gpio_key advertises KEY=c000000000000
+   (VOLUMEUP/VOLUMEDOWN only); the device carrying KEY_POWER is
+   "hisi_on", phys fff34000.pmic/fff34000.pmic:ponkey@b1/input/input1,
+   i.e. the hi6555c PMIC PONKEY block, not a GPIO. VERIFIED.
+ - pmic@FFF34000: compatible "hisilicon,hisi-pmic", reg <0 0xfff34000
+   0 0x1000>, interrupt-controller, hisilicon,hisi-pmic-irq-num = 16,
+   hisilicon,hisi-pmic-irq-addr = <0x1b0 0x2>, hisilicon,hisi-pmic-irq-
+   mask-addr = <0x130 0x2>. VERIFIED.
+ - ponkey@b1: compatible "hisilicon,hisi-powerkey", status ok, interrupts
+   = <7 0> <6 0> <5 0> <4 0> named down, up, "hold 1s", "hold 6s".
+   So in bank 0 (registers 0x1b0..0x1b1, irqs 0..7) bit 7 is the press and
+   bit 6 the release. VERIFIED (names and order are the DTB's).
+ - Bank 1 (register 0x1b2) is not ours: pmic_rtc@a0 uses
+   hisilicon,pmic-rtc-icr = 0x1b2, the same bank-1 status byte. VERIFIED
+   (so the driver only ever reads/writes 0x1b0's byte).
+ - Register index -> window offset uses (reg << 2), the convention 0184
+   verified for the PMIC rails (LDO4 reg 0x19 -> offset 0x64, LDO17
+   reg 0x42 -> offset 0x108, both read back on device). Bank 0 therefore
+   sits at offset 0x6c0. INFERRED for 0x1b0 (same controller, same
+   convention), and the boot log below is what proves it.
+
+WHAT CHANGES (bsd/dev/pra_touch.c only; no SweetHID or framebuffer edit,
+sweet_hid_key() already exists from 0198):
+ 1. pra_touch_probe() parses prapmk=1 (opt-in; absent = no behaviour
+    change for every existing image).
+ 2. The existing 10 ms worker polls PMIC register 0x1b0 every 5th tick
+    (50 ms) - before and independent of the touch pads, so a dead GPIO
+    window or a wedged IC cannot take the button down with it. Newly
+    latched flags are consumed with a write-1-clear, then bit 7 injects
+    sweet_hid_key(0, 1) and bit 6 sweet_hid_key(0, 0); the hold bits
+    (5 = 1 s, 4 = 6 s) are logged and ignored, so a long press cannot
+    multiply events. A consumed flag is re-armed only after a read-back
+    shows it cleared, and a 5 s watchdog releases a down whose up flag
+    was lost - a stuck key would otherwise turn the next press into a
+    continuation.
+ 3. The power-on press that is still latched in the PMIC at boot is
+    consumed at init, logged as stale= and kept in the latched set until a
+    read-back proves the clear, so a PMIC that ignores write-1-clear cannot
+    fire a spurious wake (or blank the screen) at boot.
+
+MARKER (workflow assert): 'PRA pmk: power key armed' - printed once when
+the window maps; 'PRA pmk: power key down' / 'up' follow each press.
+If the register model is wrong the armed line still prints, the down/up
+lines do not, and the logged stale= byte is the evidence for the next
+step (bits are logged raw: a stale byte of 0x00 with no down line means
+the status lives at another offset or the PMIC gates it behind the mask
+register 0x130, which this patch deliberately does not touch).
+
+RING LINES TO EXPECT (flash cmdline adds prapmk=1):
+    PRA pmk: power key armed (stale=0x..)
+    PRA pmk: power key down
+    SWEET HID: buttons ... (0198's injection path)
+    SWEET FB: powerreq n=5 arg=1 ... + 'display on' (the wake)
+and, in the same boot, the first real touch after that wake reaching
+SpringBoard - the keyless deliverable.
+
+NOTE: 0204's preamble reserved "the fix for 0205" for the cpus=8
+scheduler panic; that work is still owed and takes the next free number.
+This 0205 is the independent power-key driver that unblocks the touch
+deliverable.
+
+--- a/bsd/dev/pra_touch.c
++++ b/bsd/dev/pra_touch.c
+@@ -121,6 +121,34 @@
+ 
+ /* SweetHIDTouch entry point (iokit/Kernel/arm/hid/SweetHID.cpp:565-571). */
+ extern void sweet_hid_touch(int finger, int down, int x, int y);
++/* 0205: the button entry point next to it (SweetHID.cpp sweet_hid_key,
++ * 0198); key 0 is the side button's consumer PAGE Power usage. */
++extern void sweet_hid_key(int key, int down);
++
++/*
++ * 0205: the REAL power button. It is not a GPIO: the live TWRP DTB's
++ * hisi_gpio_key input device advertises only VOLUMEUP/VOLUMEDOWN, and the
++ * device that carries KEY_POWER is "hisi_on" - the hi6555c PMIC's PONKEY
++ * block (pmic@FFF34000/ponkey@b1). The PMIC latches its 16 interrupt flags
++ * in two 8-bit banks: the live node says hisilicon,hisi-pmic-irq-addr =
++ * <0x1b0 0x2> (bank 0 at register 0x1b0, bank 1 at 0x1b2) and ponkey@b1's
++ * interrupts = <7 0> <6 0> <5 0> <4 0>, named down, up, hold-1s, hold-6s -
++ * so bit 7 is the press and bit 6 the release, both in bank 0. A register
++ * index becomes a window offset with the (reg << 2) convention 0184 verified
++ * for LDO4/LDO17 (register 0x19 -> offset 0x64), so bank 0 sits at 0x6c0.
++ *
++ * The poll is passive: it never touches the mask register, it consumes the
++ * flags with a write-1-clear, and it re-arms a bit only after a read-back
++ * shows it gone - a latch that does not clear therefore cannot repeat, and
++ * a 5 s release watchdog frees the key if the hardware loses the up flag.
++ */
++#define PRA_PMK_BASE            0xFFF34000ULL
++#define PRA_PMK_STATUS_OFF      (0x1B0u << 2)   /* bank 0, irqs 0..7 */
++#define PRA_PMK_DOWN            (1u << 7)       /* "down" */
++#define PRA_PMK_UP              (1u << 6)       /* "up" */
++#define PRA_PMK_HOLD            ((1u << 5) | (1u << 4))  /* 1 s, 6 s */
++#define PRA_PMK_POLL_TICKS      5u              /* 10 ms tick -> 50 ms */
++#define PRA_PMK_HOLD_LIMIT      100u            /* 5 s of polling */
+ 
+ /*
+  * ADT: root-level node published by tools/mkadt_pra.py with absolute
+@@ -332,6 +360,7 @@
+ 
+ static bool _Atomic pra_touch_started;  /* probe ran at most once */
+ static bool pra_touch_dbg;              /* pratouchdbg=1 */
++static int pra_pmk;                     /* prapmk=1: drive the real key */
+ static vm_offset_t pra_i2c_regs;        /* 0xFFD73000 window */
+ static vm_offset_t pra_gpio_regs;       /* 0xFFF1D000 window */
+ static uint8_t pra_tar;                 /* configured TAR, 0 = needs setup */
+@@ -1084,6 +1113,37 @@
+ 	uint32_t reads_total = 0, last_len = 0;
+ 	unsigned backoff = 0;
+ 	static bool poll_announced;   /* 0190: the poll-mode line once */
++	vm_offset_t pmk_regs = 0;     /* 0205: PMIC PONKEY window */
++	uint32_t pmk_latched = 0;     /* flags consumed, not yet cleared */
++	unsigned pmk_ticks = 0;       /* 10 ms ticks since the last poll */
++	unsigned pmk_held = 0;        /* polls since the last "down" */
++	bool pmk_down = false;
++
++	if (pra_pmk) {
++		uint32_t stale;
++
++		pmk_regs = ml_io_map((vm_offset_t)PRA_PMK_BASE, 0x1000u);
++		if (!pmk_regs) {
++			printf("PRA pmk: pmic map failed, the power key "
++			    "stays synthetic only\n");
++		} else {
++			/* The press that powered the phone on is still
++			 * latched; consume it so it cannot wake the UI. */
++			stale = pra_touch_rd32(pmk_regs, PRA_PMK_STATUS_OFF) &
++			    0xffu;
++			if (stale) {
++				pra_touch_wr32(pmk_regs, PRA_PMK_STATUS_OFF,
++				    stale);
++				/* Treat the consumed flags as latched until a
++				 * read-back proves the clear: a latch that
++				 * ignores write-1-clear must not fire a
++				 * spurious wake (or a blank screen) at boot. */
++				pmk_latched = stale;
++			}
++			printf("PRA pmk: power key armed (stale=%#x)\n",
++			    stale);
++		}
++	}
+ 
+ 	if (tick < 1) {
+ 		tick = 1;
+@@ -1101,6 +1161,52 @@
+ 
+ 		(void)tsleep(&pra_touch_chan, PZERO, "pratch", tick);
+ 		loops++;
++		/*
++		 * 0205: the real power key, sampled every 50 ms. This runs
++		 * before (and independent of) the touch pads, so the button
++		 * keeps working even with a dead GPIO window or a wedged IC.
++		 */
++		if (pmk_regs && ++pmk_ticks >= PRA_PMK_POLL_TICKS) {
++			uint32_t now, fresh;
++
++			pmk_ticks = 0;
++			now = pra_touch_rd32(pmk_regs, PRA_PMK_STATUS_OFF) &
++			    0xffu;
++			fresh = now & ~pmk_latched;
++			if (fresh) {
++				/* Consume first, then act. */
++				pra_touch_wr32(pmk_regs, PRA_PMK_STATUS_OFF,
++				    fresh);
++				pmk_latched |= fresh;
++				if (fresh & PRA_PMK_DOWN) {
++					sweet_hid_key(0, 1);
++					pmk_down = true;
++					pmk_held = 0;
++					printf("PRA pmk: power key down\n");
++				}
++				if (fresh & PRA_PMK_UP) {
++					sweet_hid_key(0, 0);
++					pmk_down = false;
++					printf("PRA pmk: power key up\n");
++				}
++				if (fresh & PRA_PMK_HOLD) {
++					printf("PRA pmk: hold flags %#x "
++					    "(ignored)\n",
++					    fresh & PRA_PMK_HOLD);
++				}
++			} else if (pmk_latched && !(now & pmk_latched)) {
++				/* Re-arm only what the hardware cleared. */
++				pmk_latched &= now;
++			}
++			if (pmk_down && ++pmk_held > PRA_PMK_HOLD_LIMIT) {
++				/* Lost the release: never leave the key
++				 * logically held (iOS would treat the next
++				 * press as a continuation). */
++				sweet_hid_key(0, 0);
++				pmk_down = false;
++				printf("PRA pmk: power key up (watchdog)\n");
++			}
++		}
+ 		if (!pra_gpio_regs) {
+ 			continue;
+ 		}
+@@ -1705,6 +1811,7 @@
+ 	bool want = false;
+ 	uint32_t dbg = 0;
+ 	uint32_t rst = 0;
++	uint32_t pmk = 0;
+ 
+ 	if (!os_atomic_cmpxchg(&pra_touch_started, want, true, relaxed)) {
+ 		return;
+@@ -1713,6 +1820,8 @@
+ 	pra_touch_dbg = dbg == 1;
+ 	(void)PE_parse_boot_argn("pratouchreset", &rst, sizeof(rst));
+ 	pra_touch_rst = rst == 1;
++	(void)PE_parse_boot_argn("prapmk", &pmk, sizeof(pmk));
++	pra_pmk = pmk == 1;
+ 	if (pra_touch_rst) {
+ 		/*
+ 		 * Rung A on: transactions go through pra_touch_txn, which
