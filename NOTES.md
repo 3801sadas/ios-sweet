@@ -15,7 +15,7 @@
 - Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
 - `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
 - Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
-- CI run **50287321006** triggered manually via `gh workflow run`. Previous runs 50241288137 / 50242012671 both failed at Build stage (BearSSL/HFS staging path issues, ~12 runs).
+- CI run **50287321006** triggered manually via `gh workflow run`, then **cancelled by user request** (run was queued at head `32cdd5b`). Previous runs 50241288137 / 50242012671 both failed at Build stage (BearSSL/HFS staging path issues, ~12 runs). CI is paused until the staging-script path issues are resolved locally before re-triggering.
 - m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
 
