@@ -22,16 +22,23 @@ if target.exists():
     raise SystemExit(f'refusing to overwrite existing AES source: {target}')
 shutil.copytree(source / 'inc', target / 'inc')
 (target / 'src/symcipher').mkdir(parents=True)
+(target / 'src/hash').mkdir(parents=True, exist_ok=True)
+(target / 'src/codec').mkdir(parents=True, exist_ok=True)
 for file in ('inner.h', 'config.h'):
     shutil.copy2(source / 'src' / file, target / 'src' / file)
-    shutil.copy2(source / 'src' / file, target / 'src' / 'symcipher' / file)
 # XNU exports machine/limits.h instead of the userspace limits.h.
 header = target / 'src/inner.h'
 text = header.read_text()
 assert text.count('#include <limits.h>') == 1
-header.write_text(text.replace('#include <limits.h>',
+fixed = text.replace('#include <limits.h>',
     '#if defined(KERNEL)\n#include <machine/limits.h>\n'
-    '#else\n#include <limits.h>\n#endif'))
+    '#else\n#include <limits.h>\n#endif')
+header.write_text(fixed)
+# inner.h is #include-d with quote form from multiple subdirectories;
+# place a fixed copy alongside each group of consumers.
+for subdir in ('symcipher', 'hash', 'codec'):
+    shutil.copy2(header, target / 'src' / subdir / 'inner.h')
+    shutil.copy2(target / 'src' / 'config.h', target / 'src' / subdir / 'config.h')
 for name in ('aes_ct', 'aes_ct_enc', 'aes_ct_dec', 'aes_ct_cbcenc', 'aes_ct_cbcdec'):
     shutil.copy2(source / 'src/symcipher' / (name + '.c'),
                  target / 'src/symcipher' / (name + '.c'))
