@@ -3,17 +3,20 @@
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-18
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
-- Repo: `3801sadas/ios-sweet@main`, HEAD `d0511b6` (pushed). Working tree clean.
+- Repo: `3801sadas/ios-sweet@main`, HEAD `32cdd5b` (pushed). Working tree clean.
 - Commit `626ca79`: import PRA patch baseline `0082-0215` (123 patches, 202 apply cleanly on xnu-8796.141.3; 0031/0041 need HFS staging; 0206 disabled not copied) + 5 staging-script edits.
 - Commit `d0511b6`: BACH2 board target `0216-0219` + CI workflow + PLAN.md:
   - `0216-bach2-master-and-makeinc.patch`: `config/MASTER.arm64.bach2`, `makedefs/MakeInc.def` (BACH2 in SUPPORTED_ARM64_MACHINE_CONFIGS, `-DARM64_BOARD_CONFIG_BACH2 -DARM64_BOARD_CONFIG_A5XELTE -mcpu=cortex-a53 -march=armv8-a+crypto`)
   - `0217-bach2-pexpert.patch`: `BACH2.h` (`BACH2=1,SWEET=1,A5XELTE=1,GICv2,__ARM_PAN_AVAILABLE__ 0,HAS_GIC_V3 0,A5XELTE_VTIMER_INTID 27,A5_FB 0x5D000000/1200/1920/stride 4800,A5_BOOT_MPIDR 0,A5_KEYS_DEFAULT 0,A5_TOUCH_DEFAULT 0,PLATFORM_PANIC_LOG_DISABLED`), `Makefile` + `board_config.h` include
   - `0218-bach2-widen-guards.patch`: `KernelConfigTables.cpp` (hisilicon,hi6250 / hisilicon,hi6250-display / PragueGPU), `pe_serial.c` (`bach2-fbcon`)
   - `0219-bach2-iokitbsdinit.patch`: `IOKitBSDInit.cpp` (PRA/BACH2 eMMC root; suppress A5XELTE keys/touch/emmc under BACH2; PragueGPU for PRA||BACH2)
-- `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact). Push-triggered CI should be running.
-- Verified: 0216-0219 apply cleanly on pristine xnu-8796.141.3 + all PRA patches.
-- Next (not yet done): `0220+` bootfailclear p48 XIFB zero patch; `shim/bach2` loader from `shim/pra`; `m5tool` ADT builder + payload packer + bootimg builder; first boot.img built and verified locally with m5tool; record sha256.
-- CI run: push-triggered on `main` (paths xnu/patches/**, .github/workflows/xnu.yml). Check via `gh run list` / `gh run watch`.
+- Commit `435cede`: `0220-bach2-bootfailclear.patch` — `pra_bootfail_clear()` zeroes p48 `bootfail_info` header sector at LBA 1998848 when `bootfailclear=1`.
+- Commit `9166e25`: `shim/bach2/` loader (`start.S`, `xnu_boot.ld`, `xnu_jump.S`, `boot_main.c`, `console.c/h`, `font.h`, `build-xnu.sh`) + `tools/m5tool/src/{macho.rs,payload.rs,image_build.rs}` + `tools/mkadt_bach2.py` + `.gitignore` outxnu.
+- Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
+- `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
+- Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
+- CI run **50287321006** triggered manually via `gh workflow run`. Previous runs 50241288137 / 50242012671 both failed at Build stage (BearSSL/HFS staging path issues, ~12 runs).
+- m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
