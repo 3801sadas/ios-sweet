@@ -21,6 +21,10 @@ target = Path('libkern/crypto/sweet_bearssl')
 if target.exists():
     raise SystemExit(f'refusing to overwrite existing AES source: {target}')
 shutil.copytree(source / 'inc', target / 'inc')
+# BearSSL headers are included with quote form from inner.h and .c files.
+# Copy all inc/*.h to target root so -I$(SWEET_AES_ROOT) finds them.
+for h in (source / 'inc').glob('*.h'):
+    shutil.copy2(h, target / h.name)
 (target / 'src/symcipher').mkdir(parents=True)
 (target / 'src/hash').mkdir(parents=True, exist_ok=True)
 (target / 'src/codec').mkdir(parents=True, exist_ok=True)
@@ -36,16 +40,11 @@ fixed = text.replace('#include <limits.h>',
 header.write_text(fixed)
 # inner.h is #include-d with quote form from multiple subdirectories;
 # place a fixed copy alongside each group of consumers.
-# bearssl.h is included with quote form from inner.h; place at root so
-# -I$(SWEET_AES_ROOT) finds it, then copy alongside each consumer.
-shutil.copy2(source / 'inc' / 'bearssl.h', target / 'bearssl.h')
 for subdir in ('symcipher', 'hash', 'codec'):
     shutil.copy2(header, target / 'src' / subdir / 'inner.h')
     shutil.copy2(target / 'src' / 'config.h', target / 'src' / subdir / 'config.h')
-    shutil.copy2(target / 'bearssl.h', target / 'src' / subdir / 'bearssl.h')
-# bearssl.h is included with quote form from inner.h; place at root so
-# -I$(SWEET_AES_ROOT) finds it.
-shutil.copy2(source / 'inc' / 'bearssl.h', target / 'bearssl.h')
+    for h in (target / 'inc').glob('*.h'):
+        shutil.copy2(h, target / 'src' / subdir / h.name)
 for name in ('aes_ct', 'aes_ct_enc', 'aes_ct_dec', 'aes_ct_cbcenc', 'aes_ct_cbcdec'):
     shutil.copy2(source / 'src/symcipher' / (name + '.c'),
                  target / 'src/symcipher' / (name + '.c'))
