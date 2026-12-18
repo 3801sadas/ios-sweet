@@ -1,4 +1,4 @@
-﻿diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
 index e33dbbf..147756c 100644
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
