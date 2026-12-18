@@ -65,4 +65,7 @@ PY
 # the provider so local compiles from the uploaded build tree work as well.
 pthread_sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$pthread_sdk/usr/include/TargetConditionals.h" bsd/pthread/sweet_libpthread/
+# debug.h in osfmk/kern/ includes <TargetConditionals.h> with angle brackets;
+# place a copy there too so EXPORT_HDRS compiles without SWEET_PTHREAD_INC.
+cp "$pthread_sdk/usr/include/TargetConditionals.h" osfmk/kern/
 echo "Staged libpthread-514.100.2 ($pthread_sha) for ${MACHINE_CONFIG}"

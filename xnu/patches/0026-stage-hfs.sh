@@ -33,9 +33,12 @@ if target.exists():
 # Preserve upstream copyright/license headers; no downloaded sources in git.
 for directory in ('core', 'hfs_encodings'):
     shutil.copytree(source / directory, target / directory)
+# hfs.h is included with quote form from sweet_hfs_iokit.c at target root;
+# place a copy at root so it is found.
+shutil.copy2(source / 'core' / 'hfs.h', target / 'hfs.h')
 
 # SWEET has no AppleKeyStore (content protection is not built, see
-# sweet_hfs_compat.h); its header is only needed for the key-wrapping API.
+# sweet_hfs_compat.h); skip the key-wrapping include unconditionally.
 path = target / 'core' / 'hfs_iokit.h'
 text = path.read_text()
 include = '#include <AppleKeyStore/AppleKeyStoreFSServices.h>\n'
@@ -43,9 +46,9 @@ first = 'int hfs_unwrap_key('
 end = '__END_DECLS'
 if text.count(include) != 1 or text.count(first) != 1 or text.count(end) != 1:
     raise SystemExit(f'HFS source changed: {path}')
-text = text.replace(include, '#if CONFIG_PROTECT\n' + include + '#endif\n')
+text = text.replace(include, '#if 0\n' + include + '#endif\n')
 i, j = text.index(first), text.index(end)
-text = text[:i] + '#if CONFIG_PROTECT\n' + text[i:j].rstrip('\n') + '\n#endif\n\n' + text[j:]
+text = text[:i] + '#if 0\n' + text[i:j].rstrip('\n') + '\n#endif\n\n' + text[j:]
 path.write_text(text)
 PY
 
