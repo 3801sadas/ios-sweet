@@ -211,6 +211,51 @@ new file mode 100644
 +
 +/* Built in, not a loadable kext (see sweet_hfs_iokit.c). */
 +#define OSKextGetCurrentLoadTag sweet_hfs_current_load_tag
++
++/*
++ * Apple's HFS kext source references Content Protection and other
++ * kernel-internal symbols that are not present in open-source XNU.
++ * Content protection is disabled (CONFIG_PROTECT undefined above), so
++ * these stubs return "not protected" / error codes and allow HFS to
++ * compile and link without the proprietary CP framework.
++ */
++#ifndef CP_ROOT_CRYPTOG1
++#define CP_ROOT_CRYPTOG1          0
++#endif
++#ifndef CP_READ_ACCESS
++#define CP_READ_ACCESS            1
++#endif
++#ifndef CP_WRITE_ACCESS
++#define CP_WRITE_ACCESS           2
++#endif
++#ifndef DATALESS_CMPFS_TYPE
++#define DATALESS_CMPFS_TYPE       0
++#endif
++#ifndef decmpfs_cnode_cmp_type
++#define decmpfs_cnode_cmp_type    0
++#endif
++
++typedef struct cp_io_params cp_io_params_t;
++
++#ifndef VTOCMP
++#define VTOCMP(v)                 ((cmp_vnode_t *)(v))
++#endif
++
++extern cp_io_params_t            *io_params;
++
++/* Symbols that exist in XNU but are hidden by -nostdinc. */
++extern int sysctlbyname(const char *, void *, size_t *, const void *, size_t);
++
++/* Content Protection stubs - not present in open-source XNU. */
++static inline int                 cp_get_root_major_vers(void) { return 0; }
++static inline int                 cp_get_default_level(void)   { return 0; }
++static inline cp_io_params_t     *cp_io_params(void)           { return NULL; }
++static inline int                 cp_handle_strategy(void)     { return 0; }
++static inline int                 cp_handle_vnop(void)         { return 0; }
++static inline int                 cp_fs_protected(void)        { return 0; }
++static inline int                 off_rsrc_make(void)          { return 0; }
++static inline int                 decmpfs_reset_state(void)    { return 0; }
++static inline int                 hfs_file_is_compressed(void) { return 0; }
 +#endif
 diff --git a/bsd/sweet_hfs/sweet_hfs_iokit.c b/bsd/sweet_hfs/sweet_hfs_iokit.c
 new file mode 100644

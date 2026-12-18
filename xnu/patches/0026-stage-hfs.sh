@@ -53,6 +53,14 @@ path.write_text(text)
 # are found regardless of include path.
 for h in (target / 'core').glob('*.h'):
     shutil.copy2(h, target / h.name)
+# hfs.h is copied from core/ to the root, but its #include "../hfs_encodings/"
+# is relative to core/. Fix it to resolve from the new root location.
+hfs_h = target / 'hfs.h'
+if hfs_h.exists():
+    _text = hfs_h.read_text()
+    _text = _text.replace('#include "../hfs_encodings/hfs_encodings.h"',
+                          '#include "hfs_encodings/hfs_encodings.h"')
+    hfs_h.write_text(_text)
 PY
 
 # Kernel builds use -nostdinc; HFS's kext-config.h needs the SDK's target macros.
