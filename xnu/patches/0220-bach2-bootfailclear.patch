@@ -33,14 +33,13 @@ index 4bb9f16..dbaa722 100644
 +}
 +
 +
- /*
-  * Dump the frame-pointer chain. The 0156 panic died a second time before
-  * the diagnostics pass printed any backtrace, so the panic caller was
-@@ -2216,6 +2244,7 @@ pra_emmc_map_host(void)
- 		return ENXIO;
- 	}
- 	pra_emmc_regs = ml_io_map(base, MAX((vm_size_t)reg[1], (vm_size_t)0x1000));
+@@ -2216,8 +2244,9 @@ pra_emmc_map_host(void)
+		return ENXIO;
+	}
+	pra_emmc_regs = ml_io_map(base, MAX((vm_size_t)reg[1], (vm_size_t)0x1000));
+	if (!pra_emmc_regs) {
+		printf("PRA eMMC: MMIO map failed\n");
+		return ENOMEM;
+	}
 +	pra_bootfail_clear();
- 	if (!pra_emmc_regs) {
- 		printf("PRA eMMC: MMIO map failed\n");
- 		return ENOMEM;
+	/* Start the ring before the first print:

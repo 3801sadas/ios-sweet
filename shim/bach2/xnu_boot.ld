@@ -28,6 +28,13 @@ SECTIONS
     . = ALIGN(4096);
     __bss_end = .;
 
+    __stack_start = .;
+    .stack : {
+        *(.stack*)
+    }
+    . = ALIGN(4096);
+    __stack_end = .;
+
     /DISCARD/ : {
         *(.note*)
         *(.comment*)

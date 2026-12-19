@@ -216,7 +216,9 @@ void pra_main(uintptr_t dtb)
 	ba->physBase = p->phys_base;
 	ba->memSize = p->mem_size;
 	ba->topOfKernelData = ba_pa + PAGE_SIZE;
-	ba->deviceTreeP = p->virt_base + (adt_pa - p->phys_base);
+	/* MMU is off at jump time, so XNU uses physical addresses. adt_pa is
+	 * already a physical address. */
+	ba->deviceTreeP = adt_pa;
 	ba->deviceTreeLength = (uint32_t)p->adt_size;
 	/* Describe the same scanout the splash uses; v_depth = depth 32,
 	 * rotate 0, scale bits 0 (1x). v_display selects kPEGraphicsMode,

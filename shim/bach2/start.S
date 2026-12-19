@@ -27,9 +27,9 @@ entry:
 	b.eq	el2_to_el1
 
 el1_entry:
-	/* 128 KiB of stack below the image is not available; use the image's
-	 * own .bss stack, which the linker places after .data. */
-	adr	x0, bach2_stack_top
+	/* Stack is in its own .stack section after __bss_end (see xnu_boot.ld),
+	 * so it cannot collide with .data/.rodata as it grows downward. */
+	adr	x0, __stack_end
 	mov	sp, x0
 
 	/* Clear .bss without assuming it is zero. */
@@ -61,8 +61,8 @@ el2_to_el1:
 
 	.ltorg
 
-.section .bss, "aw", %nobits
+.section .stack, "aw", %nobits
 .balign 16
-bach2_stack:
+__stack_start:
 	.space 65536
-bach2_stack_top:
+__stack_end:
