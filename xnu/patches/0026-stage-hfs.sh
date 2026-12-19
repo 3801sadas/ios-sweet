@@ -72,9 +72,7 @@ if hfs_h.exists():
     write_bytes(hfs_h, _text)
 
 # Fix #include paths in HFS source files so they resolve without -I flags.
-# The makefile $(eval ...) mechanism adds -I$(SWEET_HFS_ROOT) flags, so
-# relative includes are not strictly needed, but they make the patches more
-# robust. Files in core/: #include "X.h" -> #include "../X.h"
+# Files in core/: #include "X.h" -> #include "../X.h"
 # Files at root:  #include "X.h" -> #include "./X.h"
 for c_file in list((target / 'core').glob('*.c')) + [target / 'sweet_hfs_iokit.c']:
     if not c_file.exists():
