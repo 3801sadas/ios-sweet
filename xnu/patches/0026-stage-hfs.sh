@@ -80,8 +80,8 @@ for c_file in list((target / 'core').glob('*.c')) + [target / 'sweet_hfs_iokit.c
     _text = read_bytes(c_file)
     is_core = c_file.parent.name == 'core'
     prefix = b'../' if is_core else b'./'
-    _text = _text.replace(b'#include "hfs.h"', prefix + b'hfs.h"')
-    _text = _text.replace(b'#include "hfs_encodings/', prefix + b'hfs_encodings/')
+    _text = _text.replace(b'#include "hfs.h"', b'#include "' + prefix + b'hfs.h"')
+    _text = _text.replace(b'#include "hfs_encodings/', b'#include "' + prefix + b'hfs_encodings/')
     write_bytes(c_file, _text)
 PY
 
