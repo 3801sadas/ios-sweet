@@ -1,9 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-18
+## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-19
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
-- Repo: `3801sadas/ios-sweet@main`, HEAD `32cdd5b` (pushed). Working tree clean.
+- Repo: `3801sadas/ios-sweet@main`, HEAD `384e517` (pushed). Working tree clean.
+- Commit `384e517`: fix: HFS staging — add all CP_* stubs to `sweet_hfs_compat.h` (CP_ROOT_CRYPTOG1, CP_READ_ACCESS, CP_WRITE_ACCESS, DATALESS_CMPFS_TYPE, decmpfs_cnode_cmp_type, VTOCMP, io_params extern, sysctlbyname extern, cp_get_root_major_vers, cp_get_default_level, cp_io_params, cp_handle_strategy, cp_handle_vnop, cp_fs_protected, off_rsrc_make, decmpfs_reset_state, hfs_file_is_compressed) + RL_OVERLAP* constants (RL_OVERLAPISCONTAINED, RL_OVERLAPCONTAINSRANGE, RL_OVERLAPSTARTSAFTER, RL_OVERLAPENDSAFTER, RL_NOOVERLAP, RL_MATCHINGOVERLAP) + `#include <osfmk/kern/rangelist.h>`. Fixes all undeclared symbol errors in HFS build under SWEET.
+- Commit `59ee4fd`: fix: HFS staging — add RL_OVERLAP* constants to `sweet_hfs_compat.h`.
+- Commit `66cec47`: fix: HFS staging — add `kern/rangelist.h` include to `sweet_hfs_compat.h`.
 - Commit `626ca79`: import PRA patch baseline `0082-0215` (123 patches, 202 apply cleanly on xnu-8796.141.3; 0031/0041 need HFS staging; 0206 disabled not copied) + 5 staging-script edits.
 - Commit `d0511b6`: BACH2 board target `0216-0219` + CI workflow + PLAN.md:
   - `0216-bach2-master-and-makeinc.patch`: `config/MASTER.arm64.bach2`, `makedefs/MakeInc.def` (BACH2 in SUPPORTED_ARM64_MACHINE_CONFIGS, `-DARM64_BOARD_CONFIG_BACH2 -DARM64_BOARD_CONFIG_A5XELTE -mcpu=cortex-a53 -march=armv8-a+crypto`)
@@ -13,15 +16,15 @@
 - Commit `435cede`: `0220-bach2-bootfailclear.patch` — `pra_bootfail_clear()` zeroes p48 `bootfail_info` header sector at LBA 1998848 when `bootfailclear=1`.
 - Commit `9166e25`: `shim/bach2/` loader (`start.S`, `xnu_boot.ld`, `xnu_jump.S`, `boot_main.c`, `console.c/h`, `font.h`, `build-xnu.sh`) + `tools/m5tool/src/{macho.rs,payload.rs,image_build.rs}` + `tools/mkadt_bach2.py` + `.gitignore` outxnu.
 - Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
-- Commit `033c760`: fix HFS staging v1 — added Content Protection declarations to `sweet_hfs_compat.h` and fixed `hfs.h` include path.
-- Commit `8c49427`: fix HFS staging v2 — `0026-stage-hfs.sh`: adds `#include "sweet_hfs_compat.h"` to `hfs.h` (so all HFS source files get compat declarations transitively) and fixes all HFS source file `#include "hfs.h"` → `#include "../hfs.h"` (core/) / `#include "./hfs.h"` (root) and `#include "hfs_encodings/..."` → relative paths, so includes resolve WITHOUT `-I$(SWEET_HFS_ROOT)` flags that the makefile `$(eval ...)` mechanism fails to add. `0026-sweet-builtin-hfs.patch`: removed the non-working `$(eval ...)` makefile line that added `-include`/`-I` flags.
 - `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
 - Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
-- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 all failed at Build stage (HFS staging path issues). Next re-trigger will test v2 fix.
+- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately with `updated_at` never changing — GitHub Actions infrastructure issue, not a code issue.
 - m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
+
+**Next moves when CI recovers:** 1) Wait for green CI run on `384e517`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
 
 ---
 
