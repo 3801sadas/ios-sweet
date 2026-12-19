@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stage Apple's open source HFS for the SWEET built-in filesystem (bsd/sweet_hfs).
 # dxb runs patches/*.sh from the XNU source root before applying *.patch.
-set -euo pipefail
+set -eu
 
 case "${MACHINE_CONFIG:-}" in SWEET|A5XELTE|PRA|BACH2) ;; *) exit 0 ;; esac
 [[ "${MACOS_VERSION:-}" == 13.5 ]] || {
