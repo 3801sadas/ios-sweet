@@ -208,7 +208,6 @@ new file mode 100644
 +#undef FIFO
 +#undef HFS_COMPRESSION
 +#include "core/kext-config.h"
-+#include <osfmk/kern/rangelist.h>
 +
 +/* Built in, not a loadable kext (see sweet_hfs_iokit.c). */
 +#define OSKextGetCurrentLoadTag sweet_hfs_current_load_tag
@@ -251,25 +250,20 @@ new file mode 100644
 +static inline int                 off_rsrc_make(void)          { return 0; }
 +static inline int                 decmpfs_reset_state(void)    { return 0; }
 +static inline int                 hfs_file_is_compressed(void) { return 0; }
++static inline void                hfs_free_type(void)          { return; }
 +
-+/* RL_OVERLAP* constants - not present in <osfmk/kern/rangelist.h> in this XNU version. */
-+#ifndef RL_OVERLAPISCONTAINED
-+#define RL_OVERLAPISCONTAINED          2
-+#endif
++/* rl_overlaptype enum - defined in <osfmk/kern/rangelist.h> on Apple
++ * platforms but that header does not exist in open-source xnu-8796.
++ * HFS's rangelist.c uses these enum values as return types. */
 +#ifndef RL_OVERLAPCONTAINSRANGE
-+#define RL_OVERLAPCONTAINSRANGE        1
-+#endif
-+#ifndef RL_OVERLAPSTARTSAFTER
-+#define RL_OVERLAPSTARTSAFTER          3
-+#endif
-+#ifndef RL_OVERLAPENDSAFTER
-+#define RL_OVERLAPENDSAFTER            4
-+#endif
-+#ifndef RL_NOOVERLAP
-+#define RL_NOOVERLAP                   0
-+#endif
-+#ifndef RL_MATCHINGOVERLAP
-+#define RL_MATCHINGOVERLAP             5
++enum rl_overlaptype {
++    RL_NOOVERLAP                   = 0,
++    RL_OVERLAPCONTAINSRANGE        = 1,
++    RL_OVERLAPISCONTAINED          = 2,
++    RL_OVERLAPSTARTSBEFORE         = 3,
++    RL_OVERLAPENDSAFTER            = 4,
++    RL_MATCHINGOVERLAP             = 5
++};
 +#endif
 +#endif
 diff --git a/bsd/sweet_hfs/sweet_hfs_iokit.c b/bsd/sweet_hfs/sweet_hfs_iokit.c
