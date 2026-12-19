@@ -104,6 +104,7 @@ cp "$hfs_sdk/usr/include/TargetConditionals.h" bsd/sweet_hfs/
 # kext-config.h (in bsd/sweet_hfs/core/).
 cat >> bsd/conf/files << EOF
 # SWEET HFS: add include paths for sweet_hfs_compat.h and TargetConditionals.h
-\$(foreach o,\$(SWEET_HFS_OBJS),\$(eval \$(o)_CFLAGS_ADD += -I\$(SRCROOT)/bsd/sweet_hfs -I\$(SRCROOT)/bsd/sweet_hfs/core -isystem$hfs_sdk/usr/include))
+	\$(foreach o,\$(SWEET_HFS_OBJS),\$(eval \$(o)_CFLAGS_ADD += -I\$(SRCROOT)/bsd/sweet_hfs -I\$(SRCROOT)/bsd/sweet_hfs/core -isystem$hfs_sdk/usr/include))
+
 EOF
 echo "Staged hfs-627.100.6 ($hfs_sha) for SWEET"
