@@ -40,7 +40,9 @@
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `2582f24`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves when CI recovers:** 1) Wait for green CI run on `462fff8`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+
+**CI runner status:** GitHub Actions macOS-15 runner unavailable for `xnu.yml` workflow. Runs 62–69 all stuck/cancelled without executing. Only run 59 actually executed and failed on HFS errors that are now fixed in commits `32561d4` → `462fff8`.
 
 ---
 
