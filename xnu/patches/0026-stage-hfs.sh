@@ -96,6 +96,14 @@ for c_file in list((target / 'core').glob('*.c')) + [target / 'sweet_hfs_iokit.c
 PY
 
 # Kernel builds use -nostdinc; HFS's kext-config.h needs the SDK's target macros.
+# Add include paths so sweet_hfs_compat.h and TargetConditionals.h are found.
 hfs_sdk=$(xcrun --sdk macosx --show-sdk-path)
 cp "$hfs_sdk/usr/include/TargetConditionals.h" bsd/sweet_hfs/
+# Add -I/-isystem flags for HFS object files so they find sweet_hfs_compat.h
+# (in bsd/sweet_hfs/), TargetConditionals.h (copied to bsd/sweet_hfs/), and
+# kext-config.h (in bsd/sweet_hfs/core/).
+cat >> bsd/conf/files << EOF
+# SWEET HFS: add include paths for sweet_hfs_compat.h and TargetConditionals.h
+\$(foreach o,\$(SWEET_HFS_OBJS),\$(eval \$(o)_CFLAGS_ADD += -I\$(SRCROOT)/bsd/sweet_hfs -I\$(SRCROOT)/bsd/sweet_hfs/core -isystem$hfs_sdk/usr/include))
+EOF
 echo "Staged hfs-627.100.6 ($hfs_sha) for SWEET"
