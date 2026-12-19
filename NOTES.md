@@ -19,7 +19,7 @@
 - Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
 - `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
 - Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
-- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately with `updated_at` never changing — GitHub Actions infrastructure issue, not a code issue. Runs 50441712931 (58) and 50441721457 (59) on commit `eb9379c` are in_progress — checking if runner is available.
+- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately — GitHub Actions infrastructure issue. Runs 50441712931 (58) and 50441721457 (59) on commit `eb9379c` completed as `failure` with HFS errors (RL_OVERLAPSTARTSBEFORE, hfs_free_type, incomplete enum rl_overlaptype, etc.). Runs 50444240533 (60), 50444349374 (61), 50444748038 (62), 50444755429 (63) on commit `32561d4` all cancelled/stuck — no macOS runner available.
 - m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
 
@@ -31,9 +31,16 @@
 - Bug 5 (boot_main.c `deviceTreeP`): convoluted computation, works only because virt_base==phys_base — minor.
 - Bug 6 (0216 `config_mount_prebootrecovery`): may fail if preboot recovery volume doesn't exist on BACH2 eMMC — minor.
 
+**HFS build fix (commit `32561d4`):**
+- Replaced `#define RL_OVERLAP*` macros with `enum rl_overlaptype` definition (HFS rangelist.c uses enum type as return type, causing "incomplete result type" errors)
+- Fixed `RL_OVERLAPSTARTSAFTER` → `RL_OVERLAPSTARTSBEFORE` (matches actual HFS code usage)
+- Added `hfs_free_type` stub (was undeclared in HFS source)
+- Removed `#include <osfmk/kern/rangelist.h>` (doesn't exist in xnu-8796)
+- Added `#ifndef RL_OVERLAPCONTAINSRANGE` guard to prevent enum redefinition
+
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `384e517`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves when CI recovers:** 1) Wait for green CI run on `32561d4`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
 
 ---
 
