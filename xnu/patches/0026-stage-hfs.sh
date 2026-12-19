@@ -10,10 +10,10 @@ SWEET|A5XELTE|PRA|BACH2)
     exit 0
     ;;
 esac
-[[ "${MACOS_VERSION:-}" == 13.5 ]] || {
+if [ "${MACOS_VERSION:-}" = "13.5" ]; then
     echo 'SWEET HFS integration requires xnu-8796.141.3 (macOS 13.5)' >&2
     exit 1
-}
+fi
 [[ -f bsd/kern/bsd_init.c ]] || exit 1
 
 # hfs-627.100.6 is paired with xnu-8796.141.3 in Apple's macos-135
@@ -25,7 +25,7 @@ git init -q "$hfs_tmp"
 git -C "$hfs_tmp" fetch -q --depth 1 \
     https://github.com/apple-oss-distributions/hfs "$hfs_sha"
 git -C "$hfs_tmp" checkout -q FETCH_HEAD
-[[ "$(git -C "$hfs_tmp" rev-parse HEAD)" == "$hfs_sha" ]]
+[ "$(git -C "$hfs_tmp" rev-parse HEAD)" = "$hfs_sha" ] || exit 1
 
 python3 - "$hfs_tmp" <<'PY'
 from pathlib import Path
