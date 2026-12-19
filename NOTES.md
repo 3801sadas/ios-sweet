@@ -4,6 +4,7 @@
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
 - Repo: `3801sadas/ios-sweet@main`, HEAD `384e517` (pushed). Working tree clean.
+- Commit `eb9379c`: fix: BACH2 bootfailclear — fix newline in printf string literal in `pra_bootfail_clear()` (bsd/dev/pra_sdhci.c). Raw newline in C string literal was a definite compilation error. Changed to `\\n` escape sequence.
 - Commit `384e517`: fix: HFS staging — add all CP_* stubs to `sweet_hfs_compat.h` (CP_ROOT_CRYPTOG1, CP_READ_ACCESS, CP_WRITE_ACCESS, DATALESS_CMPFS_TYPE, decmpfs_cnode_cmp_type, VTOCMP, io_params extern, sysctlbyname extern, cp_get_root_major_vers, cp_get_default_level, cp_io_params, cp_handle_strategy, cp_handle_vnop, cp_fs_protected, off_rsrc_make, decmpfs_reset_state, hfs_file_is_compressed) + RL_OVERLAP* constants (RL_OVERLAPISCONTAINED, RL_OVERLAPCONTAINSRANGE, RL_OVERLAPSTARTSAFTER, RL_OVERLAPENDSAFTER, RL_NOOVERLAP, RL_MATCHINGOVERLAP) + `#include <osfmk/kern/rangelist.h>`. Fixes all undeclared symbol errors in HFS build under SWEET.
 - Commit `59ee4fd`: fix: HFS staging — add RL_OVERLAP* constants to `sweet_hfs_compat.h`.
 - Commit `66cec47`: fix: HFS staging — add `kern/rangelist.h` include to `sweet_hfs_compat.h`.
@@ -18,9 +19,17 @@
 - Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
 - `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
 - Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
-- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately with `updated_at` never changing — GitHub Actions infrastructure issue, not a code issue.
+- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately with `updated_at` never changing — GitHub Actions infrastructure issue, not a code issue. Runs 50441712931 (58) and 50441721457 (59) on commit `eb9379c` are in_progress — checking if runner is available.
 - m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
+
+**Bug analysis (kernel patches & loader):**
+- Bug 1 (0218 `pe_serial.c` `#elif BACH2` in fbcon_probe): NOT a real bug — `#elif` chaining is valid C preprocessor syntax, same pattern as existing `#if/#elif/#else/#endif` in the same function. Will compile fine.
+- Bug 2 (0220 `printf` newline): FIXED in commit `eb9379c` — raw newline in string literal changed to `\\n`.
+- Bug 3 (0220 NULL deref): `pra_bootfail_clear()` called before null check on `pra_emmc_regs` — potential panic if MMIO map fails with bootfailclear=1. Still unfixed.
+- Bug 4 (start.S stack): stack in `.bss` collides with `.data`/`.rodata` as it grows downward — still unfixed.
+- Bug 5 (boot_main.c `deviceTreeP`): convoluted computation, works only because virt_base==phys_base — minor.
+- Bug 6 (0216 `config_mount_prebootrecovery`): may fail if preboot recovery volume doesn't exist on BACH2 eMMC — minor.
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
