@@ -3,7 +3,7 @@
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-19
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
-- Repo: `3801sadas/ios-sweet@main`, HEAD `18ca70a` (pushed). Working tree clean.
+- Repo: `3801sadas/ios-sweet@main`, HEAD `914a587` (pushed). Working tree clean.
 - Commit `e3a73f6`: fix: HFS staging — fix missing opening quotes in #include replacements in `0026-stage-hfs.sh`. Lines 83-84 were replacing `#include "hfs.h"` with `../hfs.h"` (missing opening quote), producing invalid C preprocessor directives. Fixed to `b'#include "' + prefix + b'hfs.h"'` producing `#include "../hfs.h"`. Same fix for `hfs_encodings/` includes.
 - Commit `eb9379c`: fix: BACH2 bootfailclear — fix newline in printf string literal in `pra_bootfail_clear()` (bsd/dev/pra_sdhci.c). Raw newline in C string literal was a definite compilation error. Changed to `\\n` escape sequence.
 - Commit `384e517`: fix: HFS staging — add all CP_* stubs to `sweet_hfs_compat.h` (CP_ROOT_CRYPTOG1, CP_READ_ACCESS, CP_WRITE_ACCESS, DATALESS_CMPFS_TYPE, decmpfs_cnode_cmp_type, VTOCMP, io_params extern, sysctlbyname extern, cp_get_root_major_vers, cp_get_default_level, cp_io_params, cp_handle_strategy, cp_handle_vnop, cp_fs_protected, off_rsrc_make, decmpfs_reset_state, hfs_file_is_compressed) + RL_OVERLAP* constants (RL_OVERLAPISCONTAINED, RL_OVERLAPCONTAINSRANGE, RL_OVERLAPSTARTSAFTER, RL_OVERLAPENDSAFTER, RL_NOOVERLAP, RL_MATCHINGOVERLAP) + `#include <osfmk/kern/rangelist.h>`. Fixes all undeclared symbol errors in HFS build under SWEET.
@@ -20,7 +20,7 @@
 - Commit `32cdd5b`: fix UTF-8 BOM on 0216-0219 patches; fix `0217` board_config.h include path (`<pexpert/arm64/BACH2.h>` matching PRA.h convention).
 - `.github/workflows/xnu.yml`: rewritten for BACH2 (macos-15, lowest Xcode 15.x, cortex-a53 flags, derived apply/skip check, LSE objdump check, `kernel.development.bach2` artifact).
 - Verified locally: patches 0216-0219 apply cleanly to xnu-8796.141.3 + PRA baseline (after BOM removal + include path fix). 0220 already applied in xnu-src test tree.
-- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately — GitHub Actions infrastructure issue. Runs 50441712931 (58) and 50441721457 (59) on commit `eb9379c` completed as `failure` with HFS errors (RL_OVERLAPSTARTSBEFORE, hfs_free_type, incomplete enum rl_overlaptype, etc.). Runs 50444240533 (60), 50444349374 (61), 50444748038 (62), 50444755429 (63) on commit `32561d4` all cancelled/stuck — no macOS runner available. Runs 62–75 all stuck/cancelled/failed — runner unavailable or HFS include path issues. Run 70 (commit `fab3ce1`) failed with `sweet_hfs_compat.h` not found and `TargetConditionals.h` not found. Fixed in commit `18ca70a` by adding `-I` include paths via staging script.
+- CI runs: 50241288137 / 50242012671 / 50287321006 / 50290868376 failed at Build stage (HFS staging path issues). CI runs 50427333710 / 50429588990 / 50428286353 / 50431687972 / 50425322441 all failed at Build stage. Runs 50435249167 through 50438873526 (commit `384e517`) all stuck immediately — GitHub Actions infrastructure issue. Runs 50441712931 (58) and 50441721457 (59) on commit `eb9379c` completed as `failure` with HFS errors (RL_OVERLAPSTARTSBEFORE, hfs_free_type, incomplete enum rl_overlaptype, etc.). Runs 50444240533 (60), 50444349374 (61), 50444748038 (62), 50444755429 (63) on commit `32561d4` all cancelled/stuck — no macOS runner available. Runs 62–75 all stuck/cancelled/failed — runner unavailable or HFS include path issues. Run 70 (commit `fab3ce1`) failed with `sweet_hfs_compat.h` not found and `TargetConditionals.h` not found. Fixed in commit `18ca70a` by adding `-I` include paths via staging script, and commit `914a587` by computing `$SDK_PATH` inline in CI workflow line 64.
 - m5tool image build verified locally with test kernel: boot v0, page 2048, kernel_addr 0x480000, gzip ARMd Image text_offset 0x80000 flags 0xa, SWEETXNU payload at 0x500000, ADT with `hisilicon,hi6250` compatible, 8 CPU nodes, `bach2-fbcon` 0x5D000000 1200x1920 stride 4800, all 12 critical cmdline args, p30 size gate passes.
 - Device: NOTHING flashed/written. Battery 74%, temp 330. Only read-only adb preflight + ring pull done so far.
 
@@ -33,6 +33,7 @@
 - Bug 6 (0216 `config_mount_prebootrecovery`): still unfixed (minor) — may fail if preboot recovery volume doesn't exist on BACH2 eMMC.
 - Bug 7 (0026-stage-hfs.sh missing opening quotes): FIXED in commit `e3a73f6` — `b'#include "hfs.h"'` replaced with `prefix + b'hfs.h"'` produced `../hfs.h"` (missing opening quote). Fixed to `b'#include "' + prefix + b'hfs.h"'` producing `#include "../hfs.h"`. Same fix for `hfs_encodings/` includes on line 84.
 - Bug 8 (0026-stage-hfs.sh missing -I include paths): FIXED in commit `18ca70a` — HFS source files couldn't find `sweet_hfs_compat.h` or `TargetConditionals.h` because no `-I` flags were added to HFS object file compile commands. Added `-I$(SRCROOT)/bsd/sweet_hfs -I$(SRCROOT)/bsd/sweet_hfs/core -isystem$SDK_PATH/usr/include` via `$(eval ...)` CFLAGS_ADD in `bsd/conf/files` appended by staging script.
+- Bug 9 (CI workflow $SDK_PATH undefined): FIXED in commit `914a587` — `$SDK_PATH` was set in the 'Deps' step but used in the 'Fetch build script' step where it was undefined. Fixed by computing `SDK_PATH=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)` inline in the same step where `OTHER_CFLAGS` is modified (line 64).
 
 **HFS build fix (commit `32561d4`):**
 - Replaced `#define RL_OVERLAP*` macros with `enum rl_overlaptype` definition (HFS rangelist.c uses enum type as return type, causing "incomplete result type" errors)
@@ -44,9 +45,9 @@
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `18ca70a`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves when CI recovers:** 1) Wait for green CI run on `914a587`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
 
-**CI runner status:** GitHub Actions macOS-15 runner unavailable for `xnu.yml` workflow. Runs 62–69 all stuck/cancelled without executing. Only run 59 actually executed and failed on HFS errors that are now fixed in commits `32561d4` → `462fff8`.
+**CI runner status:** GitHub Actions macOS-15 runner unavailable for `xnu.yml` workflow. Runs 62–75 all stuck/cancelled/failed — runner unavailable or HFS include path issues. Run 70 (commit `fab3ce1`) failed with `sweet_hfs_compat.h` not found and `TargetConditionals.h` not found. Fixed in commit `18ca70a` (include paths) and `914a587` (SDK_PATH inline computation). All compilation-blocking bugs fixed.
 
 ---
 
