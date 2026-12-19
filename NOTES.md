@@ -26,10 +26,10 @@
 **Bug analysis (kernel patches & loader):**
 - Bug 1 (0218 `pe_serial.c` `#elif BACH2` in fbcon_probe): NOT a real bug — `#elif` chaining is valid C preprocessor syntax, same pattern as existing `#if/#elif/#else/#endif` in the same function. Will compile fine.
 - Bug 2 (0220 `printf` newline): FIXED in commit `eb9379c` — raw newline in string literal changed to `\\n`.
-- Bug 3 (0220 NULL deref): `pra_bootfail_clear()` called before null check on `pra_emmc_regs` — potential panic if MMIO map fails with bootfailclear=1. Still unfixed.
-- Bug 4 (start.S stack): stack in `.bss` collides with `.data`/`.rodata` as it grows downward — still unfixed.
-- Bug 5 (boot_main.c `deviceTreeP`): convoluted computation, works only because virt_base==phys_base — minor.
-- Bug 6 (0216 `config_mount_prebootrecovery`): may fail if preboot recovery volume doesn't exist on BACH2 eMMC — minor.
+- Bug 3 (0220 NULL deref): FIXED in commit `2582f24` — `pra_bootfail_clear()` moved after null check on `pra_emmc_regs`. Also fixed incomplete patch hunk (missing closing `}`).
+- Bug 4 (start.S stack): FIXED in commit `2582f24` — stack moved from `.bss` to its own `.stack` section after `__bss_end` in linker script. Stack grows downward into its own section, no collision with `.data`/`.rodata`.
+- Bug 5 (boot_main.c `deviceTreeP`): FIXED in commit `2582f24` — simplified to `adt_pa` (physical address, MMU off at jump time).
+- Bug 6 (0216 `config_mount_prebootrecovery`): still unfixed (minor) — may fail if preboot recovery volume doesn't exist on BACH2 eMMC.
 
 **HFS build fix (commit `32561d4`):**
 - Replaced `#define RL_OVERLAP*` macros with `enum rl_overlaptype` definition (HFS rangelist.c uses enum type as return type, causing "incomplete result type" errors)
@@ -40,7 +40,7 @@
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `32561d4`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves when CI recovers:** 1) Wait for green CI run on `2582f24`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
 
 ---
 
