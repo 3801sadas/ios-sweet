@@ -82,6 +82,16 @@ for c_file in list((target / 'core').glob('*.c')) + [target / 'sweet_hfs_iokit.c
     prefix = b'../' if is_core else b'./'
     _text = _text.replace(b'#include "hfs.h"', b'#include "' + prefix + b'hfs.h"')
     _text = _text.replace(b'#include "hfs_encodings/', b'#include "' + prefix + b'hfs_encodings/')
+    # Add sweet_hfs_compat.h include for Content Protection stubs and RL_OVERLAP* enum
+    compat_include = b'#include "sweet_hfs_compat.h"\n'
+    if b'#include "sweet_hfs_compat.h"' not in _text:
+        # If file includes hfs.h, add compat after hfs.h include line
+        hfs_include = b'#include "' + prefix + b'hfs.h"\n'
+        if hfs_include in _text:
+            _text = _text.replace(hfs_include, hfs_include + compat_include)
+        else:
+            # No hfs.h include - add compat at the very top of the file
+            _text = compat_include + _text
     write_bytes(c_file, _text)
 PY
 
