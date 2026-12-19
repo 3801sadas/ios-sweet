@@ -208,10 +208,30 @@ new file mode 100644
 +#undef FIFO
 +#undef HFS_COMPRESSION
 +#include "core/kext-config.h"
-+#include <pexpert/kern/rangelist.h>
++#include <osfmk/kern/rangelist.h>
 +
 +/* Built in, not a loadable kext (see sweet_hfs_iokit.c). */
 +#define OSKextGetCurrentLoadTag sweet_hfs_current_load_tag
++
++/* Content Protection stubs - not present in open-source XNU. */
++#ifndef RL_OVERLAPISCONTAINED
++#define RL_OVERLAPISCONTAINED          2
++#endif
++#ifndef RL_OVERLAPCONTAINSRANGE
++#define RL_OVERLAPCONTAINSRANGE        1
++#endif
++#ifndef RL_OVERLAPSTARTSAFTER
++#define RL_OVERLAPSTARTSAFTER          3
++#endif
++#ifndef RL_OVERLAPENDSAFTER
++#define RL_OVERLAPENDSAFTER            4
++#endif
++#ifndef RL_NOOVERLAP
++#define RL_NOOVERLAP                   0
++#endif
++#ifndef RL_MATCHINGOVERLAP
++#define RL_MATCHINGOVERLAP             5
++#endif
 +#endif
 diff --git a/bsd/sweet_hfs/sweet_hfs_iokit.c b/bsd/sweet_hfs/sweet_hfs_iokit.c
 new file mode 100644
