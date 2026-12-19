@@ -29,8 +29,7 @@ index 4bb9f16..dbaa722 100644
 +	if (error != 0) {
 +		panic("bootfailclear: failed to zero p48 header (error %d)", error);
 +	}
-+	printf("bootfailclear: zeroed p48 header sector at LBA 1998848
-+");
++	printf("bootfailclear: zeroed p48 header sector at LBA 1998848\n");
 +}
 +
 +
