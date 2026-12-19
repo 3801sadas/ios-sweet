@@ -68,7 +68,15 @@ hfs_h = target / 'hfs.h'
 if hfs_h.exists():
     _text = read_bytes(hfs_h)
     _text = _text.replace(b'#include "../hfs_encodings/hfs_encodings.h"',
-                          b'#include "hfs_encodings/hfs_encodings.h"\n#include "sweet_hfs_compat.h"')
+                          b'#include "hfs_encodings/hfs_encodings.h"')
+    _text = _text.replace(b'#include "hfs_encodings/', b'#include "hfs_encodings/')
+    # Add sweet_hfs_compat.h include
+    if b'#include "hfs_encodings/hfs_encodings.h"' in _text:
+        _text = _text.replace(b'#include "hfs_encodings/hfs_encodings.h"',
+                          b'#include "hfs_encodings/hfs_encodings.h"\n#include "sweet_hfs_compat.h"\n')
+    else:
+        # No hfs_encodings.h include - add sweet_hfs_compat.h at the beginning
+        _text = b'#include "sweet_hfs_compat.h"\n' + _text
     write_bytes(hfs_h, _text)
 
 # Fix #include paths in HFS source files so they resolve without -I flags.
