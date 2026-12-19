@@ -3,7 +3,7 @@
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-19
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
-- Repo: `3801sadas/ios-sweet@main`, HEAD `b1cee70` (pushed). Working tree clean.
+- Repo: `3801sadas/ios-sweet@main`, HEAD `3013fdd` (pushed). Working tree clean.
 - Commit `e3a73f6`: fix: HFS staging — fix missing opening quotes in #include replacements in `0026-stage-hfs.sh`. Lines 83-84 were replacing `#include "hfs.h"` with `../hfs.h"` (missing opening quote), producing invalid C preprocessor directives. Fixed to `b'#include "' + prefix + b'hfs.h"'` producing `#include "../hfs.h"`. Same fix for `hfs_encodings/` includes.
 - Commit `eb9379c`: fix: BACH2 bootfailclear — fix newline in printf string literal in `pra_bootfail_clear()` (bsd/dev/pra_sdhci.c). Raw newline in C string literal was a definite compilation error. Changed to `\\n` escape sequence.
 - Commit `384e517`: fix: HFS staging — add all CP_* stubs to `sweet_hfs_compat.h` (CP_ROOT_CRYPTOG1, CP_READ_ACCESS, CP_WRITE_ACCESS, DATALESS_CMPFS_TYPE, decmpfs_cnode_cmp_type, VTOCMP, io_params extern, sysctlbyname extern, cp_get_root_major_vers, cp_get_default_level, cp_io_params, cp_handle_strategy, cp_handle_vnop, cp_fs_protected, off_rsrc_make, decmpfs_reset_state, hfs_file_is_compressed) + RL_OVERLAP* constants (RL_OVERLAPISCONTAINED, RL_OVERLAPCONTAINSRANGE, RL_OVERLAPSTARTSAFTER, RL_OVERLAPENDSAFTER, RL_NOOVERLAP, RL_MATCHINGOVERLAP) + `#include <osfmk/kern/rangelist.h>`. Fixes all undeclared symbol errors in HFS build under SWEET.
@@ -46,7 +46,7 @@
 
 **Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `b1cee70`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves when CI recovers:** 1) Wait for green CI run on `3013fdd`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
 
 **CI runner status:** GitHub Actions macOS-15 runner unavailable for `xnu.yml` workflow. Runs 62–75 all stuck/cancelled/failed — runner unavailable or HFS include path issues. Run 70 (commit `fab3ce1`) failed with `sweet_hfs_compat.h` not found and `TargetConditionals.h` not found. Fixed in commit `18ca70a` (include paths), `914a587` (SDK_PATH inline), and `b1cee70` (grep pattern + $(SRCROOT) shell expansion). All compilation-blocking bugs fixed.
 
