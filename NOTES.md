@@ -2,7 +2,7 @@
 
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-20 (latest)
 
-**STATE: CI green, kernel + boot image built and verified; NOT pushed, no device action.**
+**STATE: CI green, kernel + boot image built and verified; device went through Step 4 custom boot (loader-only, no XNU output), restored to stock p30, Android booted. Latest local commits NOT pushed/CI'd.**
 Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
 `MACOS_VERSION` guard in `0026-stage-hfs.sh`). CI runs on local commits `a2286f5`+`2b88f4e`+`ab71fe5`:
 - Run 50571825717 (`push`, `ab71fe5`) — **success**
@@ -32,17 +32,27 @@ Device Step 1 (backup) **COMPLETE** — read-only, device plugged in `J5JNU18917
 - `tools/m5tool/src/phone.rs`: part_name/part_geometry now use root_shell (su) for
   sysfs geometry reads (were permission-denied without su)
 
-Device Step 4 (flash custom p30) **COMPLETE and verified** — device reboot pending:
-- `bach2-xnu-boot.img` (sha256 ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67)
-  written to p30 at LBA 901120 (440 MiB offset) via `dd bs=1048576 seek=440 conv=notrunc`
-- Readback sha256 matches exactly: `ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67`
-- p48 re-zeroed before flash (verified all zeros)
-- **Device must be rebooted now.** Android will NOT boot with custom p30 (recovery
-  kernel comes from p30). Use fastboot/TWRP to pull the p27 ring:
-    m5tool boot-log pull --out ring.bin --serial J5JNU18917103668
-    m5tool boot-log decode --file ring.bin
-- If device hangs before XNU output, restore: `fastboot flash kernel stock_p30.img`
-  (stock p30 backed up at bach2_backup/kernel.img, sha256 f0f66ec7...)
+Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then went silent:
+- Step 3 (user): stock p30 fastboot dry-run OK, Magisk intact, Android boots.
+- Step 4: `bach2-xnu-boot.img` (sha256 ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67)
+  flashed to p30 (LBA 901120) and readback-verified; p48 re-zeroed first.
+- Boot with custom p30: screen shows the shim loader only — "BACH2 XNU loader",
+  EL/SCTLR, "length from build" 16613272, dtb/payload, nsegs 10, virt/phys/mem,
+  adt/ba/entry 0x8b427488, "jumping to XNU". **No XNU output after the jump**
+  (photo OCR 2026-12-20).
+- p27 ring: still empty (no PRALOG1) — XNU did not reach pralog flush.
+- p48: non-zero small vendor structure ("XIFB" UTF-16), not a panic log.
+- Restored stock p30; Android booted (p30 now stock; first 6 MiB sha256
+  8dc64694b0f4b6aa0e946b9b50a146b28b154d1d82e565d3d777aba111541f5f, full
+  stock f0f66ec7...). Device is on stock/Android.
+- Boot image verified by inspection: decompressed Image 17,137,664 B; SWEETXNU
+  payload at 0x80000, nsegs 10, segment bytes 16,602,056, ADT 10,200,
+  payload length 16,613,272 (photo OCR dropped a digit: "1661337" -> 16613272);
+  entry_va 0xfffffff00742b488 -> phys 0x8b427488; phys_base 0x88000000;
+  mem 0x40000000. Payload complete, not truncated.
+- Next: re-flash custom p30, boot, wait ~60 s before photo (rule out slow
+  start). If still loader-only, patch the kernel with early prints (CI) or
+  find another console channel.
 
 `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
