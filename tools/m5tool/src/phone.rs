@@ -89,20 +89,20 @@ fn root_exec_out(serial: Option<&str>, use_su: bool, cmd: &str) -> Result<Vec<u8
     Ok(out.stdout)
 }
 
-fn part_name(serial: Option<&str>, pnum: u32) -> Result<String> {
+fn part_name(serial: Option<&str>, use_su: bool, pnum: u32) -> Result<String> {
     let node = format!("{BY_NAME_DIR}/mmcblk0p{pnum}");
-    shell(serial, &format!("readlink {node}")).map(|s| {
+    root_shell(serial, use_su, &format!("readlink {node}")).map(|s| {
         s.rsplit('/').next().unwrap_or_default().trim().to_string()
     })
 }
 
-fn part_geometry(serial: Option<&str>, pnum: u32) -> Result<(u64, u64)> {
+fn part_geometry(serial: Option<&str>, use_su: bool, pnum: u32) -> Result<(u64, u64)> {
     let base = format!("/sys/class/block/mmcblk0p{pnum}");
-    let start: u64 = shell(serial, &format!("cat {base}/start"))
+    let start: u64 = root_shell(serial, use_su, &format!("cat {base}/start"))
         .with_context(|| format!("reading start of mmcblk0p{pnum}"))?
         .parse()
         .with_context(|| format!("parsing start of mmcblk0p{pnum}"))?;
-    let sectors: u64 = shell(serial, &format!("cat {base}/size"))
+    let sectors: u64 = root_shell(serial, use_su, &format!("cat {base}/size"))
         .with_context(|| format!("reading size of mmcblk0p{pnum}"))?
         .parse()
         .with_context(|| format!("parsing size of mmcblk0p{pnum}"))?;
@@ -222,8 +222,8 @@ pub fn backup(out: &Path, parts: &str, serial: Option<&str>, use_su: bool, force
     for sel in parts.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let (name, pnum) = parse_part(sel)?;
         let target = out.join(format!("{name}.img"));
-        let dev_name = part_name(serial, pnum).unwrap_or_default();
-        let (start, sectors) = part_geometry(serial, pnum)
+        let dev_name = part_name(serial, use_su, pnum).unwrap_or_default();
+        let (start, sectors) = part_geometry(serial, use_su, pnum)
             .with_context(|| format!("cannot read geometry for {name} (p{pnum})"))?;
         let bytes = sectors * 512;
         println!("== {name} (p{pnum}, /dev/block/{dev_name}): LBA {start} + {sectors} sectors ({bytes} bytes)");
