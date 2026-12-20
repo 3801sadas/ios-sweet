@@ -28,15 +28,15 @@ Device Step 1 (backup) **COMPLETE** — read-only, device plugged in `J5JNU18917
 - `m5tool phone backup` pulled all 11 partitions to `C:\Users\Usernom\AppData\Local\Temp\bach2_backup/`
 - manifest.json with 11 entries + sha256 per partition
 - p27 erecovery_kernel and p30 kernel both 25,165,824 bytes (sha256 f0f66ec7...)
-- p48 bootfail_info 2,097,152 bytes (sha256 49e8fc80...) — ready to be zeroed
+- p48 bootfail_info 2,097,152 bytes — backed up (sha256 49e8fc80...), now **zeroed** (readback verified all zeros, sha256 5647f05e...9b31eee)
 - `tools/m5tool/src/phone.rs`: part_name/part_geometry now use root_shell (su) for
   sysfs geometry reads (were permission-denied without su)
 
 **Next device steps (each needs explicit user OK):**
-2. Zero p48 bootfail_info (`dd if=/dev/zero bs=4096 count=512` at p48 offset, readback verify)
 3. Fastboot dry-run: `fastboot flash kernel stock_p30.img` → reboot Android, prove restore path
 4. Flash custom p30: `m5tool phone flash kernel bach2-xnu-boot.img`, readback sha256 compare, reboot
-  `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
+
+`ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
   `serial_console.c`, `debug.c`, `zalloc.c`, `cswitch.s`, `vfs_subr.c`, `kern_exec.c`,
   `IOKitBSDInit.cpp` and `board_config.h`; selects the BACH2 ADT nodes (`/bach2-emmc`,
