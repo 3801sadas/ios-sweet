@@ -4,39 +4,32 @@
 
 **STATE: local fixes verified offline only; NOT pushed, CI NOT run, no device action.**
 Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
-`MACOS_VERSION` guard in `0026-stage-hfs.sh`). Local fixes (this commit, on top of `4a9954e`):
-- `0026-stage-hfs.sh`: fixed inverted guard (`!= "13.5"`). Removed local hacks absent from
-  upstream (copy `core/*.h` to root, `#include` path rewriting, compat-header injection into all
-  `.c`/`hfs.h`, `bsd/conf/files` `CFLAGS_ADD` append) — `bsd/conf/Makefile.template` already adds
-  the needed `-include sweet_hfs_compat.h -I$(SWEET_HFS_ROOT) -I$(SWEET_HFS_ROOT)/core`. Kept
-  byte-safe `hfs_iokit.h` AppleKeyStore stub (`#if 0`) and `TargetConditionals.h` copy.
-- `0026-sweet-builtin-hfs.patch`: restored upstream 26-line `sweet_hfs_compat.h` (undefs,
-  `#include "core/kext-config.h"`, `OSKextGetCurrentLoadTag` rename). VERIFIED the previous
-  54-line compat stubs conflicted with xnu-8796/HFS: `enum rl_overlaptype` is already in HFS
-  `core/rangelist.h` (defined under `KERNEL`+`__APPLE_API_PRIVATE`, both active); `DATALESS_CMPFS_TYPE`
-  / `decmpfs_cnode_cmp_type` are in `sys/decmpfs.h`; `VTOCMP(vp)` is in `hfs_cnode.h`; `hfs_free_type`
-  is a macro in `hfs.h`; `decmpfs_reset_state` is a local variable in `hfs_vnops.c`/`hfs_readwrite.c`;
-  `sysctlbyname` is declared in `sys/sysctl.h` with a different 4th arg type; CP stubs are dead under
-  `#if CONFIG_PROTECT` (disabled with macOS SDK).
-- `0216-bach2-master-and-makeinc.patch`: regenerated with LF endings; added `BACH2` to the shared
-  gates it was missing: `bsd/conf/Makefile.template` and `libkern/conf/Makefile.template`
-  (`SWEET A5XELTE PRA BACH2`) and `makedefs/MakeInc.def` 39-bit compact VA gate
-  (`-UARM_LARGE_MEMORY` for `A5XELTE PRA BACH2`, INFERRED from BACH2 using 4 KiB pages like A5XELTE).
-- `0220-bach2-bootfailclear.patch`: rebuilt complete valid hunks (old file was corrupt/truncated and
-  failed `git apply`). `pra_bootfail_clear()` inserted before the frame-pointer comment and called
-  after the `pra_emmc_regs` NULL check.
-- `.github/workflows/xnu.yml`: converted CRLF -> LF (content otherwise unchanged).
-- **Offline verification (VERIFIED):** on a clean LF clone of xnu-8796.141.3
+`MACOS_VERSION` guard in `0026-stage-hfs.sh`). Local commits on top of `4a9954e`:
+`a2286f5` (HFS staging, 0026 compat header, 0216 BACH2 gates, 0220 valid hunks, workflow LF)
+and `2b88f4e` (0221 shared PRA/BACH2 driver patch + loader `deviceTreeP` fix).
+- `0221-bach2-share-pra-paths.patch`: widens the PRA gates/whole-file guards to
+  `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
+  `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
+  `serial_console.c`, `debug.c`, `zalloc.c`, `cswitch.s`, `vfs_subr.c`, `kern_exec.c`,
+  `IOKitBSDInit.cpp` and `board_config.h`; selects the BACH2 ADT nodes (`/bach2-emmc`,
+  `/bach2-touch`), BACH2 geometry in `pra_touch.c`, `prague_gpu.c` and `SweetHID.cpp`
+  (1200x1920, stride 4800), `SWEET_FB_DOT_PITCH` 224, `SWEET_FB_GPU_MAX_PAGES` 2560,
+  `PG_PRESENT_SLOT_TABLES` 5 and a derived `PGU_L2_OFF` (0x114000 on BACH2) so present
+  L3 tables, user L2 and scratch L3 cannot overlap.
+- `shim/bach2/boot_main.c`: `deviceTreeP = virt_base + (adt_pa - phys_base)` (matches
+  VERIFIED PRA formula `ios-pra/shim/pra/boot_main.c:226`); the prior `adt_pa` physical
+  value was wrong under XNU's KVA mapping.
+- **Offline verification (VERIFIED):** on a clean LF archive of xnu-8796.141.3
   (`1b191cb58250d0705d8a51287127505aa4bc0789`), with `bsd/sweet_hfs` staged by simulating
-  `0026-stage-hfs.sh` from HFS `31d5ec238dfab485e78a9a30b8b92d13e8914f03`, all **209/209** patches
-  apply with `git apply` (including 0031 and 0041). All `*.sh` (patches, shim, tools) pass
-  `bash -n`. No compile has been run yet; first compile check needs a CI run or macOS host.
-- **Still unverified / INFERRED:** whether 0026 upstream compat header + BACH2 gates compile cleanly;
-  no `kernel.development.bach2` artifact exists yet. `tools/__pycache__/*.pyc` and CRLF in
-  `shim/bach2/{console.c,console.h,font.h}` noted but untouched.
-- **Next:** get user permission to push/trigger CI (run on this commit), inspect only the new run's
-  log, then download artifact and proceed to `m5tool image build`. Explicit per-step user OK still
-  required for every device write/flash/boot.
+  `0026-stage-hfs.sh` from HFS `31d5ec238dfab485e78a9a30b8b92d13e8914f03`, all **210/210**
+  patches apply with `git apply` (including 0221, 0031, 0041); 0221 is LF with trailing
+  newline, and all `*.sh` pass `bash -n`. No compile has been run yet.
+- **Still unverified / INFERRED:** whether BACH2 compiles/links cleanly (no
+  `kernel.development.bach2` artifact exists) and all BACH2 hardware behavior is untested.
+- **Next:** get user permission to push and run CI on this commit; inspect only the new run's
+  log, fix compile/link errors in one consolidated pass per area, then download
+  `kernel.development.bach2` and run `m5tool image build` with the real kernel. Explicit
+  per-step user OK still required for every device write/flash/boot.
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
 - Repo: `3801sadas/ios-sweet@main`, HEAD `ea4e26e` (pushed). Working tree clean.
