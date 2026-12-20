@@ -2,19 +2,17 @@
 # Stage Apple's open source HFS for the SWEET built-in filesystem (bsd/sweet_hfs).
 # dxb runs patches/*.sh from the XNU source root before applying *.patch.
 
-case "${MACHINE_CONFIG:-}" in
+case "${MACHINE_CONFIG}" in
 SWEET|A5XELTE|PRA|BACH2)
     ;;
 *)
     exit 0
     ;;
 esac
-
-if [ "${MACSOS_VERSION:-}" = "13.5" ]; then
-    echo "SWEET HFS integration requires xnu-8796.141.3 (macOS 13.5)" >&2
+if [ "${MACOS_VERSION:-}" = "13.5" ]; then
+    echo 'SWEET HFS integration requires xnu-8796.141.3 (macOS 13.5)' >&2
     exit 1
 fi
-
 [ -f bsd/kern/bsd_init.c ] || exit 1
 
 # hfs-627.100.6 is paired with xnu-8796.141.3 in Apple's macos-135
@@ -79,14 +77,12 @@ if hfs_h.exists():
     _text = _text.replace(b'#include "hfs_encodings/', b'#include "hfs_encodings/')
     # Add sweet_hfs_compat.h include
     compat_include = b'#include "sweet_hfs_compat.h"\n'
-    if b'#include "sweet_hfs_compat.h"' not in _text:
-        # If file includes hfs.h, add compat after hfs.h include line
-        hfs_include = b'#include "' + prefix + b'hfs.h"\n'
-        if hfs_include in _text:
-            _text = _text.replace(hfs_include, hfs_include + compat_include)
-        else:
-            # No hfs.h include - add compat at the very top of the file
-            _text = compat_include + _text
+    if b'#include "hfs_encodings/hfs_encodings.h"' in _text:
+        _text = _text.replace(b'#include "hfs_encodings/hfs_encodings.h"',
+                              b'#include "hfs_encodings/hfs_encodings.h"\n#include "sweet_hfs_compat.h"\n')
+    else:
+        # No hfs_encodings.h include - add compat at the very top of the file
+        _text = compat_include + _text
     write_bytes(hfs_h, _text)
 
 # Fix #include paths in HFS source files so they resolve without -I flags.
