@@ -216,9 +216,11 @@ void pra_main(uintptr_t dtb)
 	ba->physBase = p->phys_base;
 	ba->memSize = p->mem_size;
 	ba->topOfKernelData = ba_pa + PAGE_SIZE;
-	/* MMU is off at jump time, so XNU uses physical addresses. adt_pa is
-	 * already a physical address. */
-	ba->deviceTreeP = adt_pa;
+	/* start.s converts boot_args itself from PA to KVA and maps
+	 * [virt_base, virt_base + mem_size) to the same offsets above
+	 * phys_base; the ADT sits at kernel_end in that window, so XNU's
+	 * SecureDTInit reads it at the kernel virtual address below. */
+	ba->deviceTreeP = p->virt_base + (adt_pa - p->phys_base);
 	ba->deviceTreeLength = (uint32_t)p->adt_size;
 	/* Describe the same scanout the splash uses; v_depth = depth 32,
 	 * rotate 0, scale bits 0 (1x). v_display selects kPEGraphicsMode,

@@ -1,0 +1,496 @@
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -108,11 +108,11 @@
+ 
+ #endif  /* ARM64_BOARD_CONFIG_SWEET */
+ 
+-/* PRA reuses the A5XELTE code paths (PRA.h defines ARM64_BOARD_CONFIG_A5XELTE
+- * so files that never include a header still compile).  Do not pull in
+- * A5XELTE.h for PRA: it hardcodes DREAMLTE and the Exynos 8895 board values,
+- * and PRA.h supplies its own. */
+-#if defined(ARM64_BOARD_CONFIG_A5XELTE) && !defined(ARM64_BOARD_CONFIG_PRA)
++/* PRA and BACH2 reuse the A5XELTE code paths (their board headers define
++ * ARM64_BOARD_CONFIG_A5XELTE so files that never include a header still
++ * compile).  Do not pull in A5XELTE.h for them: it hardcodes DREAMLTE and
++ * the Exynos 8895 board values, while PRA.h / BACH2.h supply their own. */
++#if defined(ARM64_BOARD_CONFIG_A5XELTE) && !defined(ARM64_BOARD_CONFIG_PRA) && !defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <pexpert/arm64/A5XELTE.h>
+ 
+ #define MAX_L2_CLINE                   6
+diff --git a/bsd/dev/pra_sdhci.c b/bsd/dev/pra_sdhci.c
+--- a/bsd/dev/pra_sdhci.c
++++ b/bsd/dev/pra_sdhci.c
+@@ -119,7 +119,7 @@
+  * drain cheaper too, once CMD23 is validated on hardware.
+  *
+  */
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/buf.h>
+@@ -141,6 +141,11 @@
+ extern void sweet_sample_start(void); /* bsd/dev/sweet_sample.c */
+ 
+ #define PRA_SDHCI_BASE_DEFAULT 0xFF390000ULL
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define PRA_EMMC_ADT_NODE       "/bach2-emmc"
++#else
++#define PRA_EMMC_ADT_NODE       "/pra-emmc"
++#endif
+ 
+ /* SDHCI register offsets (Arasan SDHCI 3.0, 32-bit buffer port). */
+ #define SDHCI_SDMA_ADDR        0x00u   /* SDMA System Address (DMA only) */
+@@ -2229,7 +2234,7 @@
+ 	if (pra_emmc_regs) {
+ 		return 0;
+ 	}
+-	if (SecureDTLookupEntry(NULL, "/pra-emmc", &node) != kSuccess ||
++	if (SecureDTLookupEntry(NULL, PRA_EMMC_ADT_NODE, &node) != kSuccess ||
+ 	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
+ 	    size < 2 * sizeof(uintptr_t)) {
+ 		printf("PRA eMMC: missing ADT register window\n");
+diff --git a/bsd/dev/pra_touch.c b/bsd/dev/pra_touch.c
+--- a/bsd/dev/pra_touch.c
++++ b/bsd/dev/pra_touch.c
+@@ -102,7 +102,7 @@
+  * DesignWare master configuration pra_charger.c already performs on this
+  * host.
+  */
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/errno.h>
+@@ -151,10 +151,15 @@
+ #define PRA_PMK_HOLD_LIMIT      100u            /* 5 s of polling */
+ 
+ /*
+- * ADT: root-level node published by tools/mkadt_pra.py with absolute
+- * windows like /pra-emmc (reg[0] = i2c2 host, reg[1] = gpio28 bank).
++ * ADT: root-level node published by tools/mkadt_pra.py (/pra-touch) or
++ * tools/mkadt_bach2.py (/bach2-touch) with absolute windows like
++ * /pra-emmc (reg[0] = i2c2 host, reg[1] = gpio28 bank).
+  */
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define PRA_TOUCH_ADT_NODE      "/bach2-touch"
++#else
+ #define PRA_TOUCH_ADT_NODE      "/pra-touch"
++#endif
+ #define PRA_TOUCH_I2C_BASE      0xFFD73000ULL   /* hisi_6250_i2c.dtsi:21 */
+ #define PRA_TOUCH_I2C_SIZE      0x1000u
+ #define PRA_TOUCH_GPIO_BASE     0xFFF1D000ULL   /* hisi_6250_gpio.dtsi:406 */
+@@ -264,7 +269,11 @@
+ /* Panel geometry gates (live/dmesg.txt:3900-3901: x_max 1080, y_max 1920;
+  * max_tch <= 10 expected per the plan; slots_max 32 is the Android input
+  * slot count, not the report contact count). */
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define PANEL_X_MAX             1200u
++#else
+ #define PANEL_X_MAX             1080u
++#endif
+ #define PANEL_Y_MAX             1920u
+ #define MAX_CONTACTS            10u
+ 
+diff --git a/bsd/dev/pra_charger.c b/bsd/dev/pra_charger.c
+--- a/bsd/dev/pra_charger.c
++++ b/bsd/dev/pra_charger.c
+@@ -33,7 +33,7 @@
+  * a flat Li-ion OCV table (3.30 V = 0%, 4.35 V = 100%) and is logged as
+  * an estimate. The HI6555 coulomb counter is out of scope here.
+  */
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/errno.h>
+diff --git a/bsd/dev/prague_gpu.c b/bsd/dev/prague_gpu.c
+--- a/bsd/dev/prague_gpu.c
++++ b/bsd/dev/prague_gpu.c
+@@ -34,7 +34,7 @@
+  * and, with pragpu=2, the stage-2 job block below (needs pragpu_pa=..., and
+  * only touches the block the boot-arg names plus the GPU's own registers).
+  */
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <kern/clock.h>
+@@ -384,8 +384,9 @@
+  * textured quad on all shader cores, instead of the CPU row copy. All
+  * cores are powered and left on from the first frame (hg_bringup); the
+  * shader and descriptors are the herogpu=8/9 draw (0234), re-targeted to
+- * the 1080x1920 panel. Surfaces get GPU VAs in 8 MiB slots (herolte
+- * HGP_*), keyed by IOSurface id and first page, invalidated with an MMU
++ * the panel geometry (PRA 1080x1920, BACH2 1200x1920). Surfaces get GPU
++ * VAs in 8 MiB slots (PRA) or 10 MiB slots (BACH2) (herolte HGP_*),
++ * keyed by IOSurface id and first page, invalidated with an MMU
+  * flush on remap so no stale TLB entry points at an old surface. The
+  * pragpu_pa arena grows: +0x100000..+0x2fffff is the scratch block
+  * (descriptors, polygon list, tiler heap, slot tables; herolte's separate
+@@ -404,10 +405,15 @@
+ #define PG_PANEL_L3_OFF 0x10000u
+ 
+ /* The panel scanout buffer the ABL hands to XNU (mkadt_pra.py declares
+- * pra-fbcon reg = 0x5D000000 + 1080*1920*4; PRA-LX1_PROGRESS.md:209-213).
++ * pra-fbcon reg = 0x5D000000 + 1080*1920*4; PRA-LX1_PROGRESS.md:209-213;
++ * mkadt_bach2.py declares bach2-fbcon reg = 0x5D000000 + 1200*1920*4).
+  * pragpu_fb overrides the base in case the boot framebuffer lands elsewhere. */
+ #define PG_PANEL_VA     0x04000000ull
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define PG_PANEL_W      1200u
++#else
+ #define PG_PANEL_W      1080u
++#endif
+ #define PG_PANEL_H      1920u
+ #define PG_FB_STRIDE    (PG_PANEL_W * 4u)
+ 
+@@ -426,8 +432,9 @@
+ pg_panel_tables(uint64_t fb_pa)
+ {
+ 	/* Map the whole panel at PG_PANEL_VA: one L3 table per 2 MiB, herolte
+-	 * hg_tables()' panel branch. PRA panel 1080x1920x4 = 2026 pages ->
+-	 * 4 tables, inside the block (PG_PANEL_L3_OFF..+0x4000). */
++	 * hg_tables()' panel branch. PRA 1080x1920x4 = 2025 pages -> 4 tables;
++	 * BACH2 1200x1920x4 = 2250 pages -> 5 tables. Both fit in the test
++	 * block (PG_PANEL_L3_OFF..+0x5000), before PG_SCR_L3_OFF (0x1f000). */
+ 	unsigned pages = (PG_PANEL_W * PG_PANEL_H * 4u + 0xfff) / 0x1000;
+ 	volatile uint64_t *l2t = (volatile uint64_t *)(g_mem + 0x2000);
+ 	for (unsigned t = 0; t * 512 < pages; t++) {
+@@ -684,17 +691,24 @@
+ #define PG_F32_HALF     0x3f000000u
+ #define PG_F32_1        0x3f800000u
+ 
+-/* Present slots (herolte HGP_*): surfaces get 8 MiB of GPU VA each, keyed
+- * by IOSurface id and first page; the L3 tables live in the scratch block. */
++/* Present slots (herolte HGP_*): surfaces get 8 MiB of GPU VA on PRA
++ * (1080x1920x4 = 2025 pages -> 4 tables) or 10 MiB on BACH2 (1200x1920x4
++ * = 2250 pages -> 5 tables), keyed by IOSurface id and first page; the L3
++ * tables live in the scratch block. */
+ #define PG_PRESENT_SLOTS        4u
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define PG_PRESENT_SLOT_TABLES  5u
++#else
+ #define PG_PRESENT_SLOT_TABLES  4u
++#endif
+ #define PG_PRESENT_SLOT_PAGES   (PG_PRESENT_SLOT_TABLES * 512u)
+ #define PG_PRESENT_L3_OFF       0x100000u       /* in the scratch block */
+ #define PG_PRESENT_VA_BASE      0x10000000ull
+ #define PG_PRESENT_VA_END       0x40000000ull   /* the one L2 table covers 1 GiB */
+ /* User range (0006, herolte HGU_*): own L2 in the scratch block, L3 pool in
+- * its own arena region (the 0307 lesson). */
+-#define PGU_L2_OFF      0x110000u       /* user L2 table, in the scratch block */
++ * its own arena region (the 0307 lesson). The L2 table follows the present
++ * L3 tables (0x110000 on PRA, 0x114000 on BACH2) so they cannot overlap. */
++#define PGU_L2_OFF      (PG_PRESENT_L3_OFF + PG_PRESENT_SLOTS * PG_PRESENT_SLOT_TABLES * 0x1000u)
+ #define PGU_POOL_OFF    0x300000u       /* user L3 pool, in the arena (2 MiB) */
+ #define PGU_L3_MAX      512u
+ #define PGU_VA_BASE     0x40000000ull
+@@ -793,7 +807,8 @@
+ /* Shared bring-up (present 0005, PragueGPU clients 0006): the arena, all
+  * cores powered and left on, quirks, and one address space for everything:
+  *   0x02000000 test pages   0x04000000 the panel   0x0a000000 scratch block
+- *   0x10000000 present slots (8 MiB each)          (0006 adds the user range)
++ *   0x10000000 present slots (8 MiB PRA / 10 MiB BACH2 each)
++ *                                                  (0006 adds the user range)
+  * Idempotent; called with pg_mtx held. */
+ static int pg_up_state;                 /* 0 not tried, 1 up, -1 failed */
+ 
+@@ -898,7 +913,8 @@
+ }
+ 
+ /* One-time shader/descriptor/viewport/tiler/fragment build (herolte
+- * hgp_setup, the herogpu=8/9 draw constants), PRA panel geometry. */
++ * hgp_setup, the herogpu=8/9 draw constants), panel geometry (PRA
++ * 1080x1920, BACH2 1200x1920). */
+ static bool
+ pg_present_setup(void)
+ {
+@@ -1339,8 +1355,8 @@
+ 	/* Keep the aspect: a frame with a different shape than the panel is
+ 	 * drawn full height or full width, centered between black bars (the
+ 	 * bars are the render target's clear) - herolte 0238's scheme. The
+-	 * PRA full-screen gate (w x h == panel) never bars; smaller layers
+-	 * would. */
++	 * SweetFramebuffer full-screen gate (w x h == panel) never bars;
++	 * smaller layers would. */
+ 	uint32_t x0 = 0, x1 = PG_PANEL_W, y0 = 0, y1 = PG_PANEL_H;
+ 	if ((uint64_t)w * PG_PANEL_H < (uint64_t)h * PG_PANEL_W) {
+ 		uint32_t dw = (uint32_t)((uint64_t)w * PG_PANEL_H / h);
+diff --git a/iokit/Kernel/arm/PragueGPU.cpp b/iokit/Kernel/arm/PragueGPU.cpp
+--- a/iokit/Kernel/arm/PragueGPU.cpp
++++ b/iokit/Kernel/arm/PragueGPU.cpp
+@@ -33,7 +33,7 @@
+  */
+ #include <pexpert/arm64/board_config.h>
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOUserClient.h>
+ #include <IOKit/IOKitKeys.h>
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -53,14 +53,18 @@
+ #include <kern/clock.h>
+ #include <sys/proc.h>
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ /* bsd/dev/prague_gpu.c: the Mali-T830 scales a surface to the whole panel
+  * (the 0235 herolte analog; boot-arg sweetfb_gpu=1, the CPU row copy stays
+  * the fallback whenever the GPU path returns false). */
+ extern "C" int prague_gpu_present_slot(uint32_t id, uint64_t first_pa);
+ extern "C" int prague_gpu_present_map(uint32_t id, const uint64_t *pages, unsigned n);
+ extern "C" bool prague_gpu_present_draw(int s, uint32_t off, uint32_t stride, uint32_t w, uint32_t h);
+-#define SWEET_FB_GPU_MAX_PAGES 2048     /* one 8 MiB GPU slot */
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define SWEET_FB_GPU_MAX_PAGES 2560     /* one 10 MiB GPU slot (5 L3 tables) */
++#else
++#define SWEET_FB_GPU_MAX_PAGES 2048     /* one 8 MiB GPU slot (4 L3 tables) */
++#endif
+ #endif
+ 
+ enum {
+@@ -81,7 +85,9 @@
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+ #define SWEET_FB_VSYNC_US               16667
+-#if defined(ARM64_BOARD_CONFIG_A5XELTE)
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++#define SWEET_FB_DOT_PITCH              224     /* 10.1" 1200x1920 panel, ~224 ppi */
++#elif defined(ARM64_BOARD_CONFIG_A5XELTE)
+ #define SWEET_FB_DOT_PITCH              424     /* 1080 pixels across 5.2 inches */
+ #else
+ #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
+@@ -141,7 +147,7 @@
+ 	OSArray      *fClients;
+ 	uint32_t      fSwapID;
+ 	bool          fConsolePaused;
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	bool          fGpu;             /* sweetfb_gpu: scaled by the Mali, bilinear */
+ #endif
+ 	uint8_t       fPending[SWEET_FB_SWAP_REC_SIZE];     /* latest swap, not yet shown */
+@@ -165,7 +171,7 @@
+ 	void notifyAll(uint32_t type, const uint64_t *values, uint32_t count);
+ 	void swap(const uint8_t *rec);
+ 	void present(const uint8_t *rec);
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	bool gpuPresent(SweetSurface *s, int32_t sx, int32_t sy, int32_t w, int32_t h);
+ #endif
+ };
+@@ -239,7 +245,7 @@
+ #endif
+ 	fOffX = (int32_t)(fLogicalW - fWidth) / 2;
+ 	fOffY = (int32_t)(fLogicalH - fHeight) / 2;
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	/* sweetfb_gpu=1: full-screen frames go through the Mali instead
+ 	 * (bsd/dev/prague_gpu.c), bilinear; the CPU row copy stays the
+ 	 * fallback. */
+@@ -575,12 +581,12 @@
+ 		    s->memory == NULL || last > s->memory->getLength()) {
+ 			src = 0;
+ 		}
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 		/* sweetfb_gpu=1: the Mali draws whole-screen frames scaled to the
+ 		 * panel (prague_gpu.c present slots); anything else keeps the CPU
+-		 * copy. dx/dy are already panel coordinates here, and PRA presents
+-		 * the native 1080x1920 panel (no logical scaling), so a full-screen
+-		 * layer arrives at dx=dy=0 with the panel's size. */
++		 * copy. dx/dy are already panel coordinates here, and PRA/BACH2
++		 * present the native panel (1080x1920 / 1200x1920, no logical scaling),
++		 * so a full-screen layer arrives at dx=dy=0 with the panel's size. */
+ 		if (src != 0 && bpe == 4 && fGpu && dx == 0 && dy == 0 &&
+ 		    w == (int32_t)fWidth && h == (int32_t)fHeight && gpuPresent(s, sx, sy, w, h)) {
+ 			s->release();
+@@ -833,7 +839,7 @@
+ 	return ret;
+ }
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ /*
+  * sweetfb_gpu=1: the Mali draws the whole frame scaled to the panel
+  * (bsd/dev/prague_gpu.c, herolte 0235's gpuPresent). The surface is mapped
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -697,7 +697,16 @@
+ 	 */
+ 	int surfaceWmm, surfaceHmm;
+ 
+-#if defined(ARM64_BOARD_CONFIG_A5XELTE)
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++	fPanelW = 1200;
++	fPanelH = 1920;
++	fLogicalW = 1200;
++	fLogicalH = 1920;
++	fOffX = fOffY = 0;
++	surfaceWmm = 136;	/* the 10.1" 1200x1920 panel, ~136x218 mm */
++	surfaceHmm = 218;
++	IOLog("SWEET HID: panel arm BACH2 1200x1920\n");
++#elif defined(ARM64_BOARD_CONFIG_A5XELTE)
+ 	fPanelW = 1080;
+ 	fPanelH = 1920;
+ 	fLogicalW = 1080;
+diff --git a/iokit/Kernel/arm/SweetBattery.cpp b/iokit/Kernel/arm/SweetBattery.cpp
+--- a/iokit/Kernel/arm/SweetBattery.cpp
++++ b/iokit/Kernel/arm/SweetBattery.cpp
+@@ -18,8 +18,8 @@
+ extern "C" int dreamlte_battery_read(unsigned *percent, unsigned *mv, int *ma,
+     int *external, int *charging, int *full);
+ #else
+-#if defined(ARM64_BOARD_CONFIG_PRA)
+-/* PRA-LX1: bsd/dev/pra_charger.c probes the TI BQ25892 over a polled
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
++/* PRA-LX1/BACH2: bsd/dev/pra_charger.c probes the TI BQ25892 over a polled
+  * DesignWare I2C host and reads its status/ADC; percent is an OCV estimate.
+  * It returns 0 only when a chip answered, so poll() keeps the static fallback
+  * when the charger is absent or the bus is dead.  The name stays because
+diff --git a/osfmk/arm64/cswitch.s b/osfmk/arm64/cswitch.s
+--- a/osfmk/arm64/cswitch.s
++++ b/osfmk/arm64/cswitch.s
+@@ -369,13 +369,13 @@
+ 	mrs		x0, TPIDR_EL1						// Get thread pointer
+ 	ldr		x1, [x0, TH_KSTACKPTR]				// Get the top of the kernel stack
+ 	save_general_registers	x1, 2
+-#if !defined(ARM64_BOARD_CONFIG_PRA)
++#if !defined(ARM64_BOARD_CONFIG_PRA) && !defined(ARM64_BOARD_CONFIG_BACH2)
+ 	ldr		x1, [x0, ACT_CPUDATAP]				// Get current cpu
+ 	ldr		x2, [x1, CPU_ISTACKPTR]				// Switch to interrupt stack
+ 	mov		sp, x2
+ #else
+ 	/*
+-	 * PRA bring-up: keep cpu_idle on the idle thread's kernel stack.
++	 * PRA/BACH2 bring-up: keep cpu_idle on the idle thread's kernel stack.
+ 	 *
+ 	 * A kernel exception is delivered with SP0 selected and builds its
+ 	 * arm_context_t at the current SP_EL0; the EL1_SP0 IRQ/FIQ vector then
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -231,7 +231,7 @@
+ 	return idx;
+ }
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ /*
+  * Boot-arg pralog=1 keeps console text in a RAM ring in
+  * bsd/dev/pra_sdhci.c and flushes it to the erecovery_kernel partition.
+@@ -267,7 +267,7 @@
+ 		_cnputc('\r', poll);
+ 	}
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	pra_log_append(&c, 1);
+ #endif
+ 
+@@ -322,7 +322,7 @@
+ #endif
+ 
+ 	if (disableConsoleOutput) {
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 		/*
+ 		 * Output printed while disableConsoleOutput is set - the
+ 		 * framebuffer claim window - never reaches _cnputc, and the
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1455,7 +1455,7 @@
+ 
+ #endif /* CONFIG_KDP_INTERACTIVE_DEBUGGING */
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	/*
+ 	 * The periodic log flusher dies with the boot, so everything printed
+ 	 * since its last tick - the panic text itself - would be lost (the
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -1423,7 +1423,7 @@
+ 	uint32_t zindex;
+ 	zone_t other;
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	/*
+ 	 * The panic path can die a second time before any backtrace is
+ 	 * printed (0156: a nested zone_require during the diagnostics
+diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -1257,9 +1257,9 @@
+ 
+ 		mp = vfs_rootmountalloc_internal(vfsp, "root_device");
+ 		mp->mnt_devvp = rootvp;
+-#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 		/*
+-		 * SWEET and PRA have no data volume: /private/var lives on the root, so
++		 * SWEET, PRA and BACH2 have no data volume: /private/var lives on the root, so
+ 		 * boot-arg rootrw=1 mounts it read-write from the start.
+ 		 */
+ 		{
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -1157,7 +1157,7 @@
+  *		activators should not be given the opportunity to attempt
+  *		to activate the image.
+  */
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ /*
+  * praexecskip=name1,name2,... makes exec of those binaries fail before the
+  * image is read. Daemons that need hardware this phone does not have (SEP,
+@@ -1231,7 +1231,7 @@
+ 	boolean_t               reslide = FALSE;
+ 	char *                  userspace_coredump_name = NULL;
+ 
+-#if defined(ARM64_BOARD_CONFIG_PRA)
++#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
+ 	/* 0165: ring22 measured the skip working for daemons exec'd on the
+ 	 * namei path (locationd, WirelessRadioManagerd, CommCenter: 1-5 execs,
+ 	 * launchd gives up) but bluetoothd/fairplayd.H2/nanotimekitcompaniond
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -78,6 +78,7 @@
+ extern void pra_touch_probe(void);
+ #elif defined(ARM64_BOARD_CONFIG_BACH2)
+ extern void pra_emmc_probe(void);
++extern void prague_gpu_probe(void);
+ extern void pra_touch_probe(void);
+ #endif
+ 
+@@ -792,6 +793,11 @@
+ 			pra_emmc_probe();
+ 		}
+ 	}
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++	/* Mali-T830 read-only probe (bsd/dev/prague_gpu.c), boot-arg pragpu=1.
++	 * Called before the sdhcroot0 early exit so it runs on the BACH2 root. */
++	prague_gpu_probe();
++#endif
+ 	//
+ 	//	PRA touch (bsd/dev/pra_touch.c): read-only CYTT21403 probe on
+ 	//	the i2c2 host plus a polled IRQ-line worker, opt-in exactly like
+@@ -822,7 +828,7 @@
+ #if defined(ARM64_BOARD_CONFIG_A5XELTE) && !defined(ARM64_BOARD_CONFIG_BACH2)
+ 	a5xelte_keys_init();
+ 	a5xelte_touch_probe();
+-#if defined(ARM64_BOARD_CONFIG_PRA) || defined(ARM64_BOARD_CONFIG_BACH2)
++#if defined(ARM64_BOARD_CONFIG_PRA)
+ 	/* Mali-T830 read-only probe (bsd/dev/prague_gpu.c), boot-arg pragpu=1. */
+ 	prague_gpu_probe();
+ #endif
