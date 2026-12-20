@@ -22,7 +22,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::image::{
-    ANDROID_MAGIC, LOADER_BASE, PAYLOAD_OFF_IN_IMAGE,
+    ANDROID_MAGIC, LOADER_BASE, PAYLOAD_OFF_IN_IMAGE, XNU_MEM_SIZE, XNU_PHYS_BASE,
 };
 use crate::macho::MachO;
 use crate::payload::build_payload;
@@ -59,7 +59,7 @@ pub fn build_image(opts: &BuildOptions) -> Result<()> {
     let macho = crate::macho::parse_macho(&kernel_data)?;
 
     // 3. Build SWEETXNU payload
-    let payload = build_payload(&macho, &adt_data, &opts.cmdline)?;
+    let payload = build_payload(&macho, &adt_data, &opts.cmdline, XNU_PHYS_BASE, XNU_MEM_SIZE)?;
 
     // 4. Build flat Image: loader at 0x480000, payload at 0x500000
     let mut image = Vec::new();
@@ -83,16 +83,20 @@ pub fn build_image(opts: &BuildOptions) -> Result<()> {
     // Append payload
     image.extend_from_slice(&payload);
 
-    // Patch pra_payload_size symbol in loader
+    // Patch pra_payload_size symbol in loader with the total payload region
+    // size (including page padding), which is what the verify step checks.
     let payload_len = payload.len() as u64;
+    let image_total_unpadded = PAYLOAD_OFF_IN_IMAGE as u64 + payload_len;
+    let image_total_padded = (image_total_unpadded + 4095) & !4095;
+    let plen = image_total_padded - PAYLOAD_OFF_IN_IMAGE as u64;
     let sentinel: u64 = 0x5041594c4f4144; // "PAYLOAD"
     let mut patched = false;
     for i in (0..image.len() - 8).step_by(8) {
         let val = u64::from_le_bytes(image[i..i + 8].try_into().unwrap());
         if val == sentinel {
-            // Patch the payload size into this location
+            // Patch the payload region size into this location
             for j in 0..8 {
-                image[i + j] = (payload_len >> (j * 8)) as u8;
+                image[i + j] = (plen >> (j * 8)) as u8;
             }
             patched = true;
             break;

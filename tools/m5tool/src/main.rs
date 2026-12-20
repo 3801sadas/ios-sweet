@@ -2,6 +2,9 @@
 //! iOS 16 port.  See PLAN.md at the repository root.
 
 mod image;
+mod image_build;
+mod macho;
+mod payload;
 mod phone;
 mod ring;
 
@@ -37,6 +40,24 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ImageCmd {
+    /// Build a boot image v0 from loader + XNU kernel Mach-O + ADT + cmdline
+    Build {
+        /// Path to the compiled loader binary (shim/bach2/outxnu/loader.bin)
+        #[arg(long)]
+        loader: PathBuf,
+        /// Path to the XNU kernel Mach-O file (e.g. kernel.development.bach2)
+        #[arg(long)]
+        kernel: PathBuf,
+        /// Path to the ADT binary (shim/bach2/outxnu/adt-bach2.bin)
+        #[arg(long)]
+        adt: PathBuf,
+        /// Boot command line string
+        #[arg(long)]
+        cmdline: String,
+        /// Output path for the boot image
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Verify boot.img v0 + loader Image + SWEETXNU payload + cmdline gates
     Verify {
         image: PathBuf,
@@ -114,6 +135,19 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Image { cmd } => match cmd {
+            ImageCmd::Build {
+                loader,
+                kernel,
+                adt,
+                cmdline,
+                output,
+            } => image_build::build_image(&image_build::BuildOptions {
+                loader,
+                kernel,
+                adt,
+                cmdline,
+                output,
+            }),
             ImageCmd::Verify { image, partition } => image::verify(&image, partition),
         },
         Cmd::BootLog { cmd } => match cmd {

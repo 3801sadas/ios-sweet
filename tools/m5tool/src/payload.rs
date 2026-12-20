@@ -50,9 +50,15 @@ pub struct Payload {
 }
 
 /// Build a SWEETXNU v1 payload from a parsed Mach-O, ADT binary, and cmdline.
-pub fn build_payload(macho: &MachO, adt_data: &[u8], cmdline: &str) -> Result<Vec<u8>, anyhow::Error> {
-    // Collect non-empty segments
-    let segs: Vec<&Segment64> = macho.segments.iter().filter(|s| !s.file_data.is_empty()).collect();
+/// Build a SWEETXNU v1 payload from a parsed Mach-O, ADT binary, and cmdline.
+/// `phys_base` and `mem_size` describe the board's XNU load window (e.g.
+/// BACH2: phys_base=0x88000000, mem_size=0x40000000 for the 1 GiB window).
+pub fn build_payload(macho: &MachO, adt_data: &[u8], cmdline: &str, phys_base: u64, mem_size: u64) -> Result<Vec<u8>, anyhow::Error> {
+    // Collect segments with VM extent (skip vmsize==0 page-zero-style entries)
+    let segs: Vec<&Segment64> = macho.segments
+        .iter()
+        .filter(|s| !s.file_data.is_empty() && s.vmsize > 0)
+        .collect();
 
     // Calculate segment data offsets (16-byte aligned)
     let header_size = PAYLOAD_HEADER_SIZE as u64;
@@ -100,8 +106,8 @@ pub fn build_payload(macho: &MachO, adt_data: &[u8], cmdline: &str) -> Result<Ve
     payload.extend_from_slice(&adt_off.to_le_bytes());
     payload.extend_from_slice(&adt_size.to_le_bytes());
     payload.extend_from_slice(&kernel_end_va.to_le_bytes());
-    payload.extend_from_slice(&macho.virt_base.to_le_bytes()); // phys_base == virt_base
-    payload.extend_from_slice(&(kernel_end_va - macho.virt_base).to_le_bytes()); // mem_size
+    payload.extend_from_slice(&phys_base.to_le_bytes());
+    payload.extend_from_slice(&mem_size.to_le_bytes());
 
     // cmdline (608 bytes, NUL-padded)
     let mut cmdline_bytes = [0u8; CMDLINE_LEN];

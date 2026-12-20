@@ -2,12 +2,27 @@
 
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-20 (latest)
 
-**STATE: local fixes verified offline only; NOT pushed, CI NOT run, no device action.**
+**STATE: CI green, kernel + boot image built and verified; NOT pushed, no device action.**
 Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
-`MACOS_VERSION` guard in `0026-stage-hfs.sh`). Local commits on top of `4a9954e`:
-`a2286f5` (HFS staging, 0026 compat header, 0216 BACH2 gates, 0220 valid hunks, workflow LF)
-and `2b88f4e` (0221 shared PRA/BACH2 driver patch + loader `deviceTreeP` fix).
-- `0221-bach2-share-pra-paths.patch`: widens the PRA gates/whole-file guards to
+`MACOS_VERSION` guard in `0026-stage-hfs.sh`). CI runs on local commits `a2286f5`+`2b88f4e`+`ab71fe5`:
+- Run 50571825717 (`push`, `ab71fe5`) — **success**
+- Run 50572640571 (`workflow_dispatch`, `ab71fe5`) — **success** (98 attempts after earlier failures)
+
+CI artifacts downloaded from run 50572640571:
+- `kernel.development.bach2` sha256 `f5fb53921765a907eb2e2df4f205c26d2cbfa4b84cf264db92744f49ed94fdc1` (matches SHA256SUMS)
+- LSE check: 1 instruction in `<K256>` (informational, non-failing)
+
+`m5tool` host tooling completed and verified:
+- `tools/m5tool/src/macho.rs`: fixed Mach-O header offset bug (ncmds at off 16, sizeofcmds at off 20; was reading wrong fields), removed strict ARM_THREAD_STATE64==5 flavor check (CI kernel uses flavor 6), added load-command bounds checks
+- `tools/m5tool/src/payload.rs`: `build_payload()` now accepts `phys_base`/`mem_size` params (BACH2: 0x88000000 / 0x40000000), skips vmsize==0 page-zero-style segments
+- `tools/m5tool/src/image_build.rs`: wires `XNU_PHYS_BASE`/`XNU_MEM_SIZE` into payload, patches `pra_payload_size` with padded plen (matches verify)
+- `tools/m5tool/src/main.rs`: added `m5tool image build --loader/--kernel/--adt/--cmdline/--output` subcommand
+
+Boot image built with real CI kernel and verified (`m5tool image verify --partition p30` **PASS**):
+- `bach2-xnu-boot.img` sha256 `ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67`
+- 6,057,984 / 25,165,824 bytes (24 MiB p30 gate)
+- All 12 critical cmdline args present, phys_base=0x88000000, mem_size=1 GiB,
+  ADT hisilicon,hi6250 dram 0x88000000/0x40000000, fbcon 0x5d000000 1200x1920 stride 4800
   `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
   `serial_console.c`, `debug.c`, `zalloc.c`, `cswitch.s`, `vfs_subr.c`, `kern_exec.c`,

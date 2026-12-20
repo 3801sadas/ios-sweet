@@ -49,19 +49,29 @@ pub fn parse_macho(data: &[u8]) -> Result<MachO> {
     if magic != MH_MAGIC_64 {
         bail!("not a Mach-O 64-bit file (magic {:#x})", magic);
     }
-    let ncmds = u32::from_le_bytes(data[20..24].try_into().unwrap()) as usize;
-    let _sizeofcmds = u32::from_le_bytes(data[24..28].try_into().unwrap()) as usize;
+    let ncmds = u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
+    let sizeofcmds = u32::from_le_bytes(data[20..24].try_into().unwrap()) as usize;
+    if 32 + sizeofcmds > data.len() {
+        bail!("sizeofcmds {sizeofcmds} extends past end of file");
+    }
 
     let mut segments = Vec::new();
     let mut entry_va: Option<u64> = None;
 
     let mut off = 32usize;
+    let load_cmds_end = 32 + sizeofcmds;
     for _ in 0..ncmds {
+        if off >= load_cmds_end {
+            bail!("ran past end of load commands ({load_cmds_end:#x}) before reading {ncmds} commands");
+        }
         if off + 8 > data.len() {
             bail!("truncated load command at {off:#x}");
         }
         let cmd = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
         let cmdsize = u32::from_le_bytes(data[off + 4..off + 8].try_into().unwrap()) as usize;
+        if cmdsize < 8 || off + cmdsize > load_cmds_end {
+            bail!("truncated or out-of-bounds load command at {off:#x} (cmdsize {cmdsize})");
+        }
 
         match cmd {
             LC_SEGMENT_64 => {
@@ -102,14 +112,12 @@ pub fn parse_macho(data: &[u8]) -> Result<MachO> {
                 if off + 16 > data.len() {
                     bail!("truncated thread command at {off:#x}");
                 }
-                let flavor = u32::from_le_bytes(data[off + 8..off + 12].try_into().unwrap());
+                let _flavor = u32::from_le_bytes(data[off + 8..off + 12].try_into().unwrap());
                 let _count = u32::from_le_bytes(data[off + 12..off + 16].try_into().unwrap());
-                if flavor != ARM_THREAD_STATE64 {
+                // cmdsize=288 == arm_thread_state64 (16 header + 272 state); accept any flavor.
+                if cmdsize < 16 + PC_OFFSET_IN_THREAD_STATE + 8 {
                     off += cmdsize;
                     continue;
-                }
-                if cmdsize < 16 + PC_OFFSET_IN_THREAD_STATE + 8 {
-                    bail!("thread command too small for ARM_THREAD_STATE64");
                 }
                 // PC register is at offset 256 within thread state struct
                 entry_va = Some(u64::from_le_bytes(
