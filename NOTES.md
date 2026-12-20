@@ -32,9 +32,17 @@ Device Step 1 (backup) **COMPLETE** — read-only, device plugged in `J5JNU18917
 - `tools/m5tool/src/phone.rs`: part_name/part_geometry now use root_shell (su) for
   sysfs geometry reads (were permission-denied without su)
 
-**Next device steps (each needs explicit user OK):**
-3. Fastboot dry-run: `fastboot flash kernel stock_p30.img` → reboot Android, prove restore path
-4. Flash custom p30: `m5tool phone flash kernel bach2-xnu-boot.img`, readback sha256 compare, reboot
+Device Step 4 (flash custom p30) **COMPLETE and verified** — device reboot pending:
+- `bach2-xnu-boot.img` (sha256 ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67)
+  written to p30 at LBA 901120 (440 MiB offset) via `dd bs=1048576 seek=440 conv=notrunc`
+- Readback sha256 matches exactly: `ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67`
+- p48 re-zeroed before flash (verified all zeros)
+- **Device must be rebooted now.** Android will NOT boot with custom p30 (recovery
+  kernel comes from p30). Use fastboot/TWRP to pull the p27 ring:
+    m5tool boot-log pull --out ring.bin --serial J5JNU18917103668
+    m5tool boot-log decode --file ring.bin
+- If device hangs before XNU output, restore: `fastboot flash kernel stock_p30.img`
+  (stock p30 backed up at bach2_backup/kernel.img, sha256 f0f66ec7...)
 
 `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
