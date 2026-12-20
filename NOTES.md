@@ -1,6 +1,42 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-19
+## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-20 (latest)
+
+**STATE: local fixes verified offline only; NOT pushed, CI NOT run, no device action.**
+Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
+`MACOS_VERSION` guard in `0026-stage-hfs.sh`). Local fixes (this commit, on top of `4a9954e`):
+- `0026-stage-hfs.sh`: fixed inverted guard (`!= "13.5"`). Removed local hacks absent from
+  upstream (copy `core/*.h` to root, `#include` path rewriting, compat-header injection into all
+  `.c`/`hfs.h`, `bsd/conf/files` `CFLAGS_ADD` append) — `bsd/conf/Makefile.template` already adds
+  the needed `-include sweet_hfs_compat.h -I$(SWEET_HFS_ROOT) -I$(SWEET_HFS_ROOT)/core`. Kept
+  byte-safe `hfs_iokit.h` AppleKeyStore stub (`#if 0`) and `TargetConditionals.h` copy.
+- `0026-sweet-builtin-hfs.patch`: restored upstream 26-line `sweet_hfs_compat.h` (undefs,
+  `#include "core/kext-config.h"`, `OSKextGetCurrentLoadTag` rename). VERIFIED the previous
+  54-line compat stubs conflicted with xnu-8796/HFS: `enum rl_overlaptype` is already in HFS
+  `core/rangelist.h` (defined under `KERNEL`+`__APPLE_API_PRIVATE`, both active); `DATALESS_CMPFS_TYPE`
+  / `decmpfs_cnode_cmp_type` are in `sys/decmpfs.h`; `VTOCMP(vp)` is in `hfs_cnode.h`; `hfs_free_type`
+  is a macro in `hfs.h`; `decmpfs_reset_state` is a local variable in `hfs_vnops.c`/`hfs_readwrite.c`;
+  `sysctlbyname` is declared in `sys/sysctl.h` with a different 4th arg type; CP stubs are dead under
+  `#if CONFIG_PROTECT` (disabled with macOS SDK).
+- `0216-bach2-master-and-makeinc.patch`: regenerated with LF endings; added `BACH2` to the shared
+  gates it was missing: `bsd/conf/Makefile.template` and `libkern/conf/Makefile.template`
+  (`SWEET A5XELTE PRA BACH2`) and `makedefs/MakeInc.def` 39-bit compact VA gate
+  (`-UARM_LARGE_MEMORY` for `A5XELTE PRA BACH2`, INFERRED from BACH2 using 4 KiB pages like A5XELTE).
+- `0220-bach2-bootfailclear.patch`: rebuilt complete valid hunks (old file was corrupt/truncated and
+  failed `git apply`). `pra_bootfail_clear()` inserted before the frame-pointer comment and called
+  after the `pra_emmc_regs` NULL check.
+- `.github/workflows/xnu.yml`: converted CRLF -> LF (content otherwise unchanged).
+- **Offline verification (VERIFIED):** on a clean LF clone of xnu-8796.141.3
+  (`1b191cb58250d0705d8a51287127505aa4bc0789`), with `bsd/sweet_hfs` staged by simulating
+  `0026-stage-hfs.sh` from HFS `31d5ec238dfab485e78a9a30b8b92d13e8914f03`, all **209/209** patches
+  apply with `git apply` (including 0031 and 0041). All `*.sh` (patches, shim, tools) pass
+  `bash -n`. No compile has been run yet; first compile check needs a CI run or macOS host.
+- **Still unverified / INFERRED:** whether 0026 upstream compat header + BACH2 gates compile cleanly;
+  no `kernel.development.bach2` artifact exists yet. `tools/__pycache__/*.pyc` and CRLF in
+  `shim/bach2/{console.c,console.h,font.h}` noted but untouched.
+- **Next:** get user permission to push/trigger CI (run on this commit), inspect only the new run's
+  log, then download artifact and proceed to `m5tool image build`. Explicit per-step user OK still
+  required for every device write/flash/boot.
 
 **STATE at end of Step 1 host work (kernel baseline + BACH2 target + CI):**
 - Repo: `3801sadas/ios-sweet@main`, HEAD `ea4e26e` (pushed). Working tree clean.

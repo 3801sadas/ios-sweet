@@ -1,8 +1,8 @@
 diff --git a/bsd/dev/pra_sdhci.c b/bsd/dev/pra_sdhci.c
-index 4bb9f16..dbaa722 100644
+index 61d50e7..4f79513 100644
 --- a/bsd/dev/pra_sdhci.c
 +++ b/bsd/dev/pra_sdhci.c
-@@ -1333,6 +1333,34 @@ pra_log_pick_explicit_lba(void)
+@@ -1333,6 +1333,32 @@ pra_log_pick_explicit_lba(void)
  	return true;
  }
  
@@ -32,14 +32,14 @@ index 4bb9f16..dbaa722 100644
 +	printf("bootfailclear: zeroed p48 header sector at LBA 1998848\n");
 +}
 +
-+
-@@ -2216,8 +2244,9 @@ pra_emmc_map_host(void)
-		return ENXIO;
-	}
-	pra_emmc_regs = ml_io_map(base, MAX((vm_size_t)reg[1], (vm_size_t)0x1000));
-	if (!pra_emmc_regs) {
-		printf("PRA eMMC: MMIO map failed\n");
-		return ENOMEM;
-	}
+ /*
+  * Dump the frame-pointer chain. The 0156 panic died a second time before
+  * the diagnostics pass printed any backtrace, so the panic caller was
+@@ -2220,6 +2246,7 @@ pra_emmc_map_host(void)
+ 		printf("PRA eMMC: MMIO map failed\n");
+ 		return ENOMEM;
+ 	}
 +	pra_bootfail_clear();
-	/* Start the ring before the first print:
+ 	/* Start the ring before the first print: everything this function reports
+ 	 * about the host is the only record of the configuration the card was
+ 	 * left in by LK, and until now it was printed before the ring existed,
