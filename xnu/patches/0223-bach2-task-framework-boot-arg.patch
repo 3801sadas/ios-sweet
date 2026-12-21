@@ -1,0 +1,10 @@
+diff --git a/bsd/boot-args.c b/bsd/boot-args.c
+--- a/bsd/boot-args.c
+--- a/bsd/boot-args.c
++++ b/bsd/boot-args.c
++/* BACH2 task framework boot-arg */
++#define BACH2_TASK_FRAMEWORK_BOOT_ARG 1
++
++/* BACH2 task framework enable */
++#define BACH2_TASK_FRAMEWORK 1
+ """
