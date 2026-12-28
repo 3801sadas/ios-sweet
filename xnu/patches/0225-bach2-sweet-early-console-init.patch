@@ -1,0 +1,232 @@
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c
++++ b/osfmk/arm64/sweet_early.c
+@@ -11,21 +11,33 @@
+ #include <stdint.h>
+ #include <kern/misc_protos.h>
+ 
+-/* The bootstrap TTBR0 maps DECON scanout VA=PA until arm_vm_init. */
+-#define A5_FB ((volatile uint32_t *)(uintptr_t)A5_FB_PHYS)
++/*
++ * Bootstrap uses the low physical alias that start.s maps VA=PA; after
++ * arm_vm_init installs the reserved high kernel alias, a5_fb holds that VA.
++ * All state below is zero-initialized on purpose: the loader clears __bss,
++ * while a non-zero static initializer (a5_active = 1) was placed in __bss by
++ * clang and read back as 0, silently disabling every XNU stage marker.
++ */
+ #define A5_STRIDE (A5_FB_STRIDE / 4u)
+ #define A5_SCALE 2u
+ #define A5_ROW_HEIGHT (16u * A5_SCALE)
+ #define A5_COL_WIDTH (8u * A5_SCALE)
+ #define A5_COLS (A5_FB_WIDTH / A5_COL_WIDTH)
+ extern unsigned char iso_font[256 * 16];
+-static unsigned int a5_row = 4, a5_col, a5_active = 1, a5_panicking;
++static volatile uint32_t *a5_fb;
++static unsigned int a5_row, a5_col, a5_started, a5_disabled, a5_panicking;
++
++static volatile uint32_t *
++a5_framebuffer(void)
++{
++	return a5_fb ? a5_fb : (volatile uint32_t *)(uintptr_t)A5_FB_PHYS;
++}
+ 
+ static void
+-a5_clear_row(void)
++a5_clear_row(volatile uint32_t *fb)
+ {
+ 	for (unsigned int y = 0; y < A5_ROW_HEIGHT; y++) {
+-		volatile uint32_t *line = A5_FB + (a5_row * A5_ROW_HEIGHT + y) * A5_STRIDE;
++		volatile uint32_t *line = fb + (a5_row * A5_ROW_HEIGHT + y) * A5_STRIDE;
+ 		for (unsigned int x = 0; x < A5_FB_WIDTH; x++) {
+ 			line[x] = 0xff000000u;
+ 		}
+@@ -35,9 +47,15 @@ a5_clear_row(void)
+ void
+ sweet_early_putc(char c)
+ {
+-	if (!a5_active) {
++	volatile uint32_t *fb;
++	if (a5_disabled) {
+ 		return;
+ 	}
++	if (!a5_started) {
++		a5_started = 1;
++		a5_row = 4;
++	}
++	fb = a5_framebuffer();
+ 	if (c == '\r') {
+ 		a5_col = 0;
+ 		return;
+@@ -45,7 +63,7 @@ sweet_early_putc(char c)
+ 	if (c == '\n' || a5_col >= A5_COLS) {
+ 		a5_col = 0;
+ 		a5_row = (a5_row + 1) % (A5_FB_HEIGHT / A5_ROW_HEIGHT);
+-		a5_clear_row();
++		a5_clear_row(fb);
+ 		if (c == '\n') {
+ 			return;
+ 		}
+@@ -53,7 +71,7 @@ sweet_early_putc(char c)
+ 	const unsigned char *glyph = iso_font + (unsigned char)c * 16;
+ 	for (unsigned int gy = 0; gy < 16; gy++) {
+ 		for (unsigned int sy = 0; sy < A5_SCALE; sy++) {
+-			volatile uint32_t *line = A5_FB +
++			volatile uint32_t *line = fb +
+ 			    (a5_row * A5_ROW_HEIGHT + gy * A5_SCALE + sy) * A5_STRIDE +
+ 			    a5_col * A5_COL_WIDTH;
+ 			for (unsigned int gx = 0; gx < 8; gx++) {
+@@ -78,25 +96,24 @@ a5_string(const char *s)
+ void
+ sweet_early_mark(unsigned int stage, const char *label)
+ {
+-	if (!a5_active || stage > 7) {
++	if (a5_disabled || stage > 20) {
+ 		return;
+ 	}
+ 	a5_string("A5 XNU STAGE ");
+-	sweet_early_putc((char)('0' + stage));
++	if (stage >= 10) {
++		sweet_early_putc((char)('0' + stage / 10));
++	}
++	sweet_early_putc((char)('0' + stage % 10));
+ 	a5_string(": ");
+ 	a5_string(label);
+ 	sweet_early_putc('\n');
+ 	__asm__ volatile("dsb sy" ::: "memory");
+-	/* arm_vm_init replaces TTBR0; low physical aliases then cease to exist. */
+-	if (stage == 7) {
+-		a5_active = 0;
+-	}
+ }
+ 
+ void
+ sweet_early_panic(const char *fmt, va_list *args)
+ {
+-	if (!a5_active || a5_panicking) {
++	if (a5_disabled || a5_panicking) {
+ 		return;
+ 	}
+ 	a5_panicking = 1;
+@@ -109,8 +126,21 @@ sweet_early_panic(const char *fmt, va_list *args)
+ 	__asm__ volatile("dsb sy" ::: "memory");
+ }
+ 
+-void sweet_early_relocate(uint64_t base) { (void)base; }
+-void sweet_early_disable(void) { a5_active = 0; }
++void
++sweet_early_relocate(uint64_t base)
++{
++	sweet_early_mark(8, "leaving bootstrap TTBR0");
++	a5_fb = (volatile uint32_t *)(uintptr_t)base;
++	__asm__ volatile("dsb sy" ::: "memory");
++	sweet_early_mark(9, "kernel framebuffer VA live");
++}
++
++void
++sweet_early_disable(void)
++{
++	a5_disabled = 1;
++	__asm__ volatile("dsb sy" ::: "memory");
++}
+ #elif defined(SWEET)
+ #include <stdint.h>
+ #include <kern/misc_protos.h>
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1825,28 +1825,45 @@ init_ptpages(tt_entry_t *tt, vm_map_address_t start, vm_map_address_t end, bool
+ #define ARM64_PHYSMAP_ALIGNMENT_PADDING (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE)
+ #endif
+ 
+-#if defined(SWEET) && !defined(A5XELTE)
++#if defined(SWEET)
+ /*
+  * The reserved low-globals/kernel region is excluded from VM allocation.
+- * Use the otherwise empty 32MB block above low globals and below gVirtBase
++ * Use the otherwise empty block right above low globals and below gVirtBase
+  * for a Normal-NC framebuffer alias that survives bootstrap TTBR0 teardown.
++ * LOW_GLOBAL_BASE_ADDRESS equals VM_MIN_KERNEL_ADDRESS on ARM_LARGE_MEMORY
++ * (sweet); on non-large layouts (BACH2) it is the reserved area below the
++ * kernel image, which shares the same L1 table as gVirtBase.
+  */
+-#define SWEET_EARLY_FB_VA (VM_MIN_KERNEL_ADDRESS + ARM_TT_L2_SIZE)
++#define SWEET_EARLY_FB_VA (LOW_GLOBAL_BASE_ADDRESS + ARM_TT_L2_SIZE)
+ 
+ static void
+ sweet_early_map_final(void)
+ {
+ 	const vm_map_address_t va = SWEET_EARLY_FB_VA;
+-	assert(va + ARM_TT_L2_SIZE <= gVirtBase);
+-	tt_entry_t l1 = cpu_tte[(va & ARM_TT_L1_INDEX_MASK) >> ARM_TT_L1_SHIFT];
++#if defined(A5XELTE)
++	const vm_map_address_t fb_pa = A5_FB_PHYS;
++	const vm_map_address_t fb_blocks = A5_FB_2M_BLOCKS;
++#else
++	const vm_map_address_t fb_pa = 0x9c000000ULL;
++	const vm_map_address_t fb_blocks = 1;
++#endif
++	tt_entry_t l1;
++	tt_entry_t *l2;
++	tt_entry_t *slot;
++
++	assert(va + fb_blocks * ARM_TT_L2_SIZE <= gVirtBase);
++	assert((fb_pa & (ARM_TT_L2_SIZE - 1)) == 0);
++	l1 = cpu_tte[(va & ARM_TT_L1_INDEX_MASK) >> ARM_TT_L1_SHIFT];
+ 	assert((l1 & (ARM_TTE_VALID | ARM_TTE_TYPE_MASK)) == (ARM_TTE_VALID | ARM_TTE_TYPE_TABLE));
+-	tt_entry_t *l2 = (tt_entry_t *)phystokv(l1 & ARM_TTE_TABLE_MASK);
+-	tt_entry_t *slot = &l2[(va & ARM_TT_L2_INDEX_MASK) >> ARM_TT_L2_SHIFT];
+-	assert(*slot == ARM_TTE_EMPTY);
+-	*slot = 0x9c000000ULL | ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK |
+-	    ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY) |
+-	    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITECOMB) |
+-	    ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_PNX | ARM_TTE_BLOCK_NX;
++	l2 = (tt_entry_t *)phystokv(l1 & ARM_TTE_TABLE_MASK);
++	slot = &l2[(va & ARM_TT_L2_INDEX_MASK) >> ARM_TT_L2_SHIFT];
++	for (vm_map_address_t i = 0; i < fb_blocks; i++) {
++		assert(slot[i] == ARM_TTE_EMPTY);
++		slot[i] = (fb_pa + i * ARM_TT_L2_SIZE) | ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK |
++		    ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY) |
++		    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITECOMB) |
++		    ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_PNX | ARM_TTE_BLOCK_NX;
++	}
+ 	__asm__ volatile("dsb ishst" ::: "memory");
+ }
+ #endif
+@@ -2186,7 +2203,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 
+ 	arm_set_user_tbi();
+ 
+-#if defined(SWEET) && !defined(A5XELTE)
++#if defined(SWEET)
+ 	/* phystokv() must still refer to the bootstrap aperture here. */
+ 	sweet_early_map_final();
+ #endif
+@@ -2195,7 +2212,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 
+ 	ml_enable_monitor();
+ 
+-#if defined(SWEET) && !defined(A5XELTE)
++#if defined(SWEET)
+ 	/* The final TTBR1 is live; leave the outgoing VA=PA framebuffer alias. */
+ 	sweet_early_relocate(SWEET_EARLY_FB_VA);
+ #endif
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2536,6 +2536,16 @@ pmap_virtual_region(
+ 		low_global_vr_mask = 0xFFFFFFFFFF800000;
+ 		low_global_vr_size = 0x800000;
+ 	}
++#if defined(SWEET)
++	/*
++	 * sweet_early_map_final() installs a framebuffer block alias just above
++	 * the low-globals table.  Reserve enough low VA that the kernel map
++	 * cannot allocate over that alias later.
++	 */
++	if (low_global_vr_size < 0x10000000) {
++		low_global_vr_size = 0x10000000;
++	}
++#endif
+ 
+ 	if (((gVirtBase & low_global_vr_mask) != LOW_GLOBAL_BASE_ADDRESS) && (region_select == 2)) {
+ 		*startp = LOW_GLOBAL_BASE_ADDRESS;

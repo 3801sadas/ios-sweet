@@ -2,7 +2,7 @@
 
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-20 (latest)
 
-**STATE: CI green, kernel + boot image built and verified; device went through Step 4 custom boot (loader-only, no XNU output), restored to stock p30, Android booted. Latest local commits NOT pushed/CI'd.**
+**STATE: CI green, kernel + boot image built and verified; device went through Step 4 custom boot (loader + XNU executing — XNU ENTRY/MMU ON markers visible in photo; console silent due to `_a5_active` in BSS zeroed by loader), restored to stock p30, Android booted. Latest local commits NOT pushed/CI'd.**
 Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
 `MACOS_VERSION` guard in `0026-stage-hfs.sh`). CI runs on local commits `a2286f5`+`2b88f4e`+`ab71fe5`:
 - Run 50571825717 (`push`, `ab71fe5`) — **success**
@@ -32,14 +32,21 @@ Device Step 1 (backup) **COMPLETE** — read-only, device plugged in `J5JNU18917
 - `tools/m5tool/src/phone.rs`: part_name/part_geometry now use root_shell (su) for
   sysfs geometry reads (were permission-denied without su)
 
-Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then went silent:
+Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then XNU ran but console was silent:
 - Step 3 (user): stock p30 fastboot dry-run OK, Magisk intact, Android boots.
 - Step 4: `bach2-xnu-boot.img` (sha256 ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67)
   flashed to p30 (LBA 901120) and readback-verified; p48 re-zeroed first.
-- Boot with custom p30: screen shows the shim loader only — "BACH2 XNU loader",
-  EL/SCTLR, "length from build" 16613272, dtb/payload, nsegs 10, virt/phys/mem,
-  adt/ba/entry 0x8b427488, "jumping to XNU". **No XNU output after the jump**
-  (photo OCR 2026-12-20).
+- Boot with custom p30: screen shows shim loader **plus XNU markers** — photo
+  `WhatsApp Image 2026-12-20 at 11.42.02 AM.jpeg` (VERIFIED) shows "XNU ENTRY"
+  and "XNU MMU ON" text plus all 5 colored blocks (green/blue/cyan/magenta/yellow)
+  overlaid on loader text. XNU runs through entire start.s including MMU enable
+  and `ret` to arm_init KVA. Earlier "No XNU output after the jump" claim was WRONG.
+- Root cause (VERIFIED via syms2.py + dis2.py + boot_main.c analysis): `_a5_active`
+  is in `__DATA.__bss` at `0xfffffff007c4dd28` (zerofill). The loader zeroes `__DATA`
+  BSS (`zero_bytes(dst + file_size, vmsize - file_size)` over `0x8bb84000..0x8c888000`),
+  so `a5_active` becomes 0 and all `sweet_early_mark`/`putc`/`panic` calls return
+  immediately despite `=1` in source. clang/linker placed the `=1` initializer in BSS;
+  mechanism UNKNOWN.
 - p27 ring: still empty (no PRALOG1) — XNU did not reach pralog flush.
 - p48: non-zero small vendor structure ("XIFB" UTF-16), not a panic log.
 - Restored stock p30; Android booted (p30 now stock; first 6 MiB sha256
@@ -50,9 +57,22 @@ Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then went
   payload length 16,613,272 (photo OCR dropped a digit: "1661337" -> 16613272);
   entry_va 0xfffffff00742b488 -> phys 0x8b427488; phys_base 0x88000000;
   mem 0x40000000. Payload complete, not truncated.
-- Next: re-flash custom p30, boot, wait ~60 s before photo (rule out slow
-  start). If still loader-only, patch the kernel with early prints (CI) or
-  find another console channel.
+- Patch `0225-bach2-sweet-early-console-init.patch` created (untracked, not yet committed):
+  - sweet_early.c: zero-init all state (`a5_disabled`=0=enabled, `a5_started` lazy flag
+    sets row=4 on first putc), `sweet_early_mark` supports stages 1-20 (two-digit),
+    `sweet_early_relocate` stores high-kernel FB VA and emits stages 8/9,
+    `sweet_early_disable` sets `a5_disabled`; stage-7 auto-disable removed.
+  - arm_vm_init.c: `SWEET_EARLY_FB_VA` now `LOW_GLOBAL_BASE_ADDRESS + ARM_TT_L2_SIZE`
+    for all SWEET boards (was `VM_MIN_KERNEL_ADDRESS + ...` only for non-A5XELTE);
+    `sweet_early_map_final` maps A5_FB_PHYS as A5_FB_2M_BLOCKS 2MB Normal-NC blocks
+    (A5XELTE) or 0x9c000000 1 block (other SWEET); guards widened from
+    `SWEET && !A5XELTE` to `SWEET`.
+  - pmap.c: reserves 256MB of low VA above low globals so kernel map can't allocate
+    over the framebuffer alias.
+  - Verified to apply cleanly against buildtree sources (patch --check rc 0).
+- Next: commit patch 0225, get user OK to push to main + run CI, then after green CI
+  download kernel, rebuild boot image, verify, show sha256, ask user OK before
+  flashing p30; expect "A5 XNU STAGE 1..N" text on screen to locate next hang point.
 
 `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
@@ -123,11 +143,25 @@ Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then went
 - Added `#include "sweet_hfs_compat.h"` to `hfs.h` via staging script (commit `462fff8`) — ensures compat declarations are visible to all HFS source files
 - Fixed missing opening quotes in #include replacements in staging script (commit `e3a73f6`) — was producing `../hfs.h"` (invalid C), now produces `#include "../hfs.h"`
 
-**Approvals still needed (separate explicit OK for each):** p57 read-only backup, fastboot dry-run with stock p30, zero p48, first custom p30 boot test + ring pull.
+**Approvals still needed (separate explicit OK for each):**
+- Push `main` (touches `xnu/patches/**` with patch 0225) and user dispatches CI via `gh workflow run xnu.yml`.
+- After green CI: flash custom p30 boot image (exact command + image hash shown first).
 
-**Next moves when CI recovers:** 1) Wait for green CI run on `ea4e26e`, 2) Download `kernel.development.bach2` artifact, 3) Run `m5tool image build` with real kernel, record sha256, 4) Proceed to device approvals.
+**Next moves:**
+1. Commit patch 0225 + NOTES.md, push to `main` (needs user OK — touches `xnu/patches/**`).
+2. User dispatches CI via `gh workflow run xnu.yml` (needs user OK).
+3. After green CI: download `kernel.development.bach2`, rebuild payload/boot image with
+   `m5tool image build`, verify `_sweet_early_mark` no longer reads BSS for active flag,
+   show sha256, ask user OK before flashing p30.
+4. Flash p30 (rooted `dd` or `fastboot flash kernel`), boot, expect "A5 XNU STAGE 1..N"
+   text on screen to locate next hang point.
+5. If stage marks stop at a particular stage: add more A5 checkpoints or investigate
+   `arm_vm_init` next.
 
-**CI runner status:** GitHub Actions macOS-15 runner unavailable for `xnu.yml` workflow. Runs 62–75 all stuck/cancelled/failed — runner unavailable or HFS include path issues. Run 70 (commit `fab3ce1`) failed with `sweet_hfs_compat.h` not found and `TargetConditionals.h` not found. Fixed in commit `18ca70a` (include paths), `914a587` (SDK_PATH inline), `b1cee70` (grep pattern + $(SRCROOT) shell expansion), `9f35eae` (ROOT CAUSE: `options SWEET_HFS` missing from `config/MASTER.arm64.bach2`), `ea4e26e` (`$(o)` and `$(SRCROOT)` shell expansion in heredoc), and `cf5cef1` (`#include "sweet_hfs_compat.h"` not added unconditionally to `hfs.h`). All compilation-blocking bugs fixed — waiting for runner availability.
+**CI runner status:** Run 50747473529 green; kernel `1074d51cb0f87986d8ae38d2e970f3ed4676d420606431f10f3b69847053d6c7`
+downloaded; buildtree `ext/xnu` and 39 MB build.log extracted. Boot image
+`Temp\ci_artifact\bach2-xnu-boot-latest.img` sha256 `1EB5A07AD8C5D1AC19895493DD940AABB2DB863CC796C227D08EC69AD7C13D87`
+built, verified, NOT flashed.
 
 ---
 
