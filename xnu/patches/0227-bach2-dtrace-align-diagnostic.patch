@@ -1,0 +1,15 @@
+diff --git a/bsd/dev/dtrace/dtrace_glue.c b/bsd/dev/dtrace/dtrace_glue.c
+--- a/bsd/dev/dtrace/dtrace_glue.c
++++ b/bsd/dev/dtrace/dtrace_glue.c
+@@ -669,6 +669,9 @@
+ 	size_t *size_to_free, hdr_size;
+ 
+-	/* Must be a power of two. */
+-	assert(align != 0);
++	/* Must be a power of two.  BACH2 diagnostic: record the caller and
++	 * arguments when the alignment is 0. */
++	assertf(align != 0, "size=%llu kmflag=%d tag=%u caller=%p",
++	    (unsigned long long)size, kmflag, (unsigned)tag,
++	    __builtin_return_address(0));
+ 	assert((align & (align - 1)) == 0);
+ 
