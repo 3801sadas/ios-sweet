@@ -1,29 +1,31 @@
 # ios-sweet
 
-**Apple's iOS 16 running on a Redmi Note 10 Pro.**
+**Apple's iOS 16 running on a Redmi Note 10 Pro (`sweet`) and a Huawei MediaPad M5 Lite 10 (`BACH2`).**
 
-This project ports Apple's open-source XNU kernel (xnu-8796, the iOS 16 generation) to the Xiaomi Redmi Note 10 Pro (`sweet`, Qualcomm SM7150 / Snapdragon 732G). On top of it runs the **unmodified iOS 16.7.16 (20H392) userland of the iPhone X**: launchd, the system daemons, backboardd, SpringBoard and the stock apps.
+This project ports Apple's open-source XNU kernel (xnu-8796, the iOS 16 generation) to:
 
-As of **2026-10-18** the phone boots to the **iOS home screen**. You can unlock it, open Settings, pull down Control Center and the notification center, and use the touchscreen and the hardware buttons. Rendering runs entirely on the CPU; there is no GPU driver.
+- **`sweet`** — Xiaomi Redmi Note 10 Pro (Qualcomm SM7150 / Snapdragon 732G). On top of it runs the **unmodified iOS 16.7.16 (20H392) userland of the iPhone X**: launchd, the system daemons, backboardd, SpringBoard and the stock apps. As of **2026-10-18** the phone boots to the **iOS home screen**.
+- **`BACH2`** — Huawei MediaPad M5 Lite 10, BAH2-W19 (hi6250 / Kirin 659, 8× Cortex-A53, 4 GB RAM, Mali-T830 MP2). Phase A bring-up: boot the XNU kernel from p30 and get early console output to the framebuffer. The iOS userland is not yet running on BACH2.
 
-> Experimental bring-up, not a usable phone OS. Many things are missing or stubbed (see below), and Apple's security model is mostly switched off. It installs into the `userdata` partition and so **erases Android's user data**.
+> Experimental bring-up, not a usable phone OS. Many things are missing or stubbed (see below), and Apple's security model is mostly switched off. `sweet` installs into the `userdata` partition and so **erases Android's user data**. BACH2 Phase A only flashes p30 and does not touch userdata.
+
 
 ## What works
 
-| Area | State |
-| --- | --- |
-| Boot | Stock Xiaomi bootloader → `fastboot boot` of our shim → XNU. Nothing is flashed to the boot partitions |
-| CPU | 6 of the 8 cores (the six Cortex-A55s) via PSCI, 16K pages, GICv3 interrupts, timers |
-| Memory | About 3.95 GiB of the upper DDR bank |
-| Storage | Own UFS host driver; the iOS root is a journaled HFS+ volume in `userdata`, read/write |
-| iOS userland | Real iPhone X 16.7.16 root filesystem and shared cache; launchd and the system daemons run |
-| Display | Kernel IOSurface + IOMobileFramebuffer (`AppleCLCD`) services; CoreAnimation renders in software; frames are copied into the bootloader's framebuffer. Presented to iOS as an iPhone X panel (1125×2436) |
-| GUI | backboardd, SpringBoard, lock screen, home screen, Control Center, notification center, Settings |
-| Touch | Goodix GT9896 over I²C (GENI), rail enabled through RPMh, delivered as HID digitizer events |
-| Buttons | Power, volume up/down (PMIC through SPMI) as HID consumer keys; lock/wake works |
-| Battery | IOPMPowerSource service (static 100 %, charging icon; real fuel-gauge readout prepared) |
-| Device identity | iPhone X (`iPhone10,3` / `D22AP`): no Home button, gesture UI |
-| Activation | Native "Hactivation" path of mobileactivationd, chosen through device-tree security status. No Apple servers involved |
+| Area | State (`sweet`) | State (`BACH2`) |
+| --- | --- | --- |
+| Boot | Stock Xiaomi bootloader → `fastboot boot` of our shim → XNU. Nothing is flashed to the boot partitions | Stock Huawei fastboot → `fastboot flash kernel` p30 (or rooted `dd`) → shim loader → XNU. Phase A: XNU runs, early console to fbcon |
+| CPU | 6 of the 8 cores (the six Cortex-A55s) via PSCI, 16K pages, GICv3 interrupts, timers | 8× Cortex-A53, PSCI, GICv2, arch timer 1.92 MHz (not yet SMP bring-up) |
+| Memory | About 3.95 GiB of the upper DDR bank | 1 GiB XNU window `0x88000000..0xC8000000`; FB carveout `0x5D000000` |
+| Storage | Own UFS host driver; the iOS root is a journaled HFS+ volume in `userdata`, read/write | eMMC SDHCI `0xFF390000` IRQ 137; not yet wired as root |
+| iOS userland | Real iPhone X 16.7.16 root filesystem and shared cache; launchd and the system daemons run | Not yet (Phase A = kernel only, no root filesystem) |
+| Display | Kernel IOSurface + IOMobileFramebuffer (`AppleCLCD`) services; CoreAnimation renders in software; frames are copied into the bootloader's framebuffer. Presented to iOS as an iPhone X panel (1125×2436) | Framebuffer `0x5D000000` 1200×1920 stride 4800 mapped via `bach2-fbcon` ADT node; early fbcon text output |
+| GUI | backboardd, SpringBoard, lock screen, home screen, Control Center, notification center, Settings | Not yet |
+| Touch | Goodix GT9896 over I²C (GENI), rail enabled through RPMh, delivered as HID digitizer events | Elan KTF `ekth5512c` on `ts_kit` (FDT known); driver not yet ported |
+| Buttons | Power, volume up/down (PMIC through SPMI) as HID consumer keys; lock/wake works | HI6555 PMIC PONKEY known; not yet ported |
+| Battery | IOPMPowerSource service (static 100 %, charging icon; real fuel-gauge readout prepared) | Not yet |
+| Device identity | iPhone X (`iPhone10,3` / `D22AP`): no Home button, gesture UI | `BACH2`, chip-id `0x8015` (ADT) |
+| Activation | Native "Hactivation" path of mobileactivationd, chosen through device-tree security status. No Apple servers involved | Not yet |
 
 ## What does not work (yet)
 
@@ -36,6 +38,8 @@ As of **2026-10-18** the phone boots to the **iOS home screen**. You can unlock 
 
 ## How it boots
 
+### `sweet` (Redmi Note 10 Pro)
+
 ```
 ABL (stock Xiaomi bootloader, unlocked)
   -> fastboot boot shim-boot.img              (temporary; nothing is flashed to boot)
@@ -46,6 +50,22 @@ ABL (stock Xiaomi bootloader, unlocked)
 ```
 
 There is no serial port (the debug UART is wired as SPI on this board). The kernel draws its console into the framebuffer that ABL leaves at `0x9c000000`, and keeps a persistent 4 MiB log ring at the end of `userdata`. You read that log from OrangeFox recovery with `tools/sweet-log-pull.sh`, so you don't have to film the screen.
+
+### `BACH2` (Huawei MediaPad M5 Lite 10)
+
+```
+LK (stock Huawei fastboot, unlocked)
+  -> fastboot flash kernel bach2-xnu.img   (writes p30, 24 MiB; or rooted dd)
+     -> shim: own MMU setup, reads the live FDT, loads the SWEETXNU payload
+        -> XNU Mach-O + generated Apple Device Tree (ADT) + boot-args
+           -> XNU -> early console via fbcon -> (no root yet, Phase A stops at "no root")
+```
+
+- p30 start LBA = 901120 (440 MiB). Flash routes: `fastboot flash kernel IMG` (guaranteed restore path) or rooted `dd if=IMG of=/dev/block/mmcblk0 bs=1048576 seek=440 conv=notrunc` with readback sha256.
+- `fastboot boot` / `fastboot flash boot` / `fastboot flash ramdisk` are **not** used on BACH2.
+- The M5 Lite is **not latched** into recovery (`enter_recovery=0`), so a normal power-on loads p30 — exactly what we need.
+- Console debug: persistent 4 MiB PRALOG1 ring at the tail of p27 (`LBA 794623..802815`), pulled with `m5tool boot-log pull` and decoded with `m5tool boot-log decode`. No serial port; UART0 `0xFDF02000` is routed to fbcon via `gPESF` (framebuffer console).
+- Early console requires cmdline `debug=0xc serial=3 -enable_kprintf_spam` (DEVELOPMENT build mutes `kprintf()` otherwise). Patch `0225` fixes the early-console low-VA reservation; patch `0226` makes `fbcon_init()` idempotent so the second `serial_init()` call doesn't wipe the screen.
 
 ## How to do it yourself
 
@@ -142,13 +162,42 @@ The log contains crash reports with backtraces (`CRASH name ...`), IOKit traces 
 
 `tools/qemu-sweet.py` boots the same kernel on QEMU `virt` with a test RAM-disk root. It is useful for kernel-only changes; see `NOTES.md`.
 
+### BACH2 kernel build (CI)
+
+The BACH2 kernel builds on GitHub's macOS runners with [blacktop/darwin-xnu-build](https://github.com/blacktop/darwin-xnu-build). The workflow (`.github/workflows/xnu.yml`) is triggered on push to `main` (paths `xnu/patches/**` and `.github/workflows/xnu.yml`) or via `gh workflow run xnu.yml`. It applies `xnu/patches/*.patch` in order, builds `xnu-8796` for `MACHINE_CONFIG=BACH2` `KERNEL_CONFIG=DEVELOPMENT`, runs an LSE instruction check (Cortex-A53 has none), and uploads `kernel.development.bach2` as the `xnu-kernel` artifact.
+
+```sh
+gh workflow run xnu.yml -R 3801sadas/ios-sweet
+gh run download RUN_ID -R 3801sadas/ios-sweet -n xnu-kernel -D xnu/out
+```
+
+macOS-15 runners have been unavailable on recent push runs (queued, no runner assigned, cancelled after 15 min). If a push run stalls, dispatch manually with `gh workflow run xnu.yml`.
+
+The build is DEVELOPMENT, so the boot-args must include `debug=0xc serial=3 -enable_kprintf_spam` for `kprintf()` to print. `m5tool image verify` hard-gates these three args.
+
+### BACH2 boot image build & verify
+
+```sh
+cd tools/m5tool
+cargo build --release
+./target/release/m5tool image build --loader shim/bach2/outxnu/loader.bin \
+    --kernel xnu/out/kernel.development.bach2 --adt shim/bach2/outxnu/adt-bach2.bin \
+    --cmdline 'debug=0xc serial=3 cpus=4 keepsyms=1 rd=sdhcroot0 emmcroot=userdata emmcprobe=1 emmcwrite=1 rootrw=1 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 ignition_level=1 wdt_test=no_user_checkin wdt=-1 emmcstats=1 pralog=1 praloglba=794623 sweetfb_noconsole=1 a5fb_noconsole=1 a5fb_keep_on=1 sweetfb_hz=1 sweetsample=Setup praexecskip=locationd,WirelessRadioManagerd,fairplayd.H2,bluetoothd,nanotimekitcompaniond,CommCenter bootfailclear=1 -enable_kprintf_spam' \
+    --output bach2-xnu-boot.img
+./target/release/m5tool image verify bach2-xnu-boot.img --partition p30
+```
+
+The image must pass all gates: boot v0 header, gzip → arm64 Image (`ARMd`), `SWEETXNU` payload, ADT with `dram-size=0x40000000` and `bach2-fbcon` 1200×1920 stride 4800, every critical cmdline arg, and size ≤ 24 MiB (p30 gate). The sha256 is printed before any flash.
+
 ## Repository layout
 
 | Path | What |
 | --- | --- |
-| `shim/` | Bare-metal boot shim (C + asm) packed as an Android boot.img v2 |
-| `xnu/patches/` | The XNU patch series (applied in order by CI), plus staging scripts for libpthread, HFS and BearSSL |
-| `.github/workflows/xnu.yml` | Kernel CI build |
+| `shim/` | Bare-metal boot shim (C + asm) packed as an Android boot.img v2 (`sweet`); `shim/bach2/` BACH2 loader (`start.S`, `boot_main.c`, `console.c`, `xnu_jump.S`, `xnu_boot.ld`, `build-xnu.sh`) |
+| `xnu/patches/` | The XNU patch series (applied in order by CI), plus staging scripts for libpthread, HFS and BearSSL. BACH2 series `0216–0226` |
+| `.github/workflows/xnu.yml` | Kernel CI build (macos-15, `MACHINE_CONFIG=BACH2`, `KERNEL_CONFIG=DEVELOPMENT`) |
+| `tools/m5tool/` | BACH2 host CLI (Rust): `image build/verify`, `boot-log pull/decode`, `phone preflight/backup/ring-pull` |
+| `tools/mkadt_bach2.py` | Generates the BACH2 ADT (hisilicon,hi6250, 8 CPUs, `bach2-fbcon` 0x5D000000, `bach2-emmc`, GIC, UART) |
 | `tools/mkadt.py` | Generates the Apple Device Tree from sweet's MMIO layout and the iPhone X identity |
 | `tools/mkpayload.py` | Packs kernel + ADT + boot-args into the shim payload |
 | `tools/mkiosroot.sh` | Builds the HFS+ iOS root from the IPSW images |
@@ -159,6 +208,7 @@ The log contains crash reports with backtraces (`CRASH name ...`), IOKit traces 
 | `tools/qemu-sweet.py` | QEMU test boots with framebuffer text decoding |
 | `tools/adt.py`, `remotezip.py`, `unpack_bootv2.py`, `sparsediff.py` | Helpers |
 | `NOTES.md` | Detailed engineering log: every boot, crash and decision, plus hardware facts |
+| `PLAN.md` | BACH2 full port workflow: partition map, cmdline gates, step-by-step roadmap, risk register |
 
 Not in git: partition backups, live device trees, recovery images, Apple firmware and root images, and downloaded or generated build trees. They contain device serials and calibration data, or Apple's copyrighted files.
 
@@ -186,6 +236,12 @@ Not in git: partition backups, live device trees, recovery images, Apple firmwar
 | 0066–0067 | Fault-region crash info; console mute |
 | 0068 | IOSurface lookup semantics for already-mapped surfaces |
 | 0069 | Batched persistent-log flushes |
+| 0216–0219 | **BACH2:** board target (`config/MASTER.arm64.bach2`, `Makedefs/MakeInc.def`), `pexpert/arm64/BACH2.h`, guard widening (`KernelConfigTables.cpp`, `pe_serial.c`, `IOKitBSDInit.cpp`) |
+| 0220 | **BACH2:** p48 `bootfailclear` XIFB zero patch |
+| 0221 | **BACH2:** share PRA paths |
+| 0222 | **BACH2:** sweet early arm64 config |
+| 0225 | **BACH2:** sweet early console init — pmap low-VA reservation fix (computed `max(default, (1+fb_blocks)*ARM_TT_L2_SIZE)`, 12 MB BACH2/PRA) |
+| 0226 | **BACH2:** fbcon idempotent init — `fbcon_initialized` guard so `serial_init()` called twice doesn't wipe stage 19 / first kprintf line |
 
 ## Key hardware facts
 
