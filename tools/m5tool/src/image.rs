@@ -45,6 +45,12 @@ pub const FB_STRIDE_BYTES: u32 = FB_WIDTH * 4;
 
 /// Critical cmdline args — every one has a proven failure mode (PLAN.md §2.3).
 pub const CRITICAL_ARGS: &[&str] = &[
+    // Early console: debug=0xc sets DB_KPRT (allows serial output), serial=3
+    // routes cons_ops through the serial/fbcon path, and the DEVELOPMENT build
+    // only prints kprintf() with -enable_kprintf_spam.
+    "debug=0xc",
+    "serial=3",
+    "-enable_kprintf_spam",
     "cpus=4",
     "rd=sdhcroot0",
     "emmcroot=userdata",

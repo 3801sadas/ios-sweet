@@ -50,7 +50,8 @@ exist. On rooted Android (Magisk) the default `su -c ...` path is used.
 - ADT: root `device-tree`, compatible includes `hisilicon,hi6250`,
   `/chosen` dram-base/size match the payload, root `/bach2-fbcon`
   0x5D000000 1200×1920 stride 4800, 8 CPU nodes.
-- cmdline contains every critical arg: `cpus=4 rd=sdhcroot0
+- cmdline contains every critical arg: `debug=0xc serial=3
+  -enable_kprintf_spam cpus=4 rd=sdhcroot0
   emmcroot=userdata emmcprobe=1 emmcwrite=1 rootrw=1 emmcstats=1 pralog=1
   praloglba=794623 wdt=-1 wdt_test=no_user_checkin bootfailclear=1`;
   rejects `cpus=8` and `emmcmulti=1`.

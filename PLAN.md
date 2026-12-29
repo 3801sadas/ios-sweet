@@ -73,9 +73,11 @@ ignition_level=1 wdt_test=no_user_checkin wdt=-1 emmcstats=1 pralog=1
 praloglba=794623 sweetfb_noconsole=1 a5fb_noconsole=1 a5fb_keep_on=1
 sweetfb_hz=1 sweetsample=Setup
 praexecskip=locationd,WirelessRadioManagerd,fairplayd.H2,bluetoothd,nanotimekitcompaniond,CommCenter
+-enable_kprintf_spam
 ```
 
 Add for BACH2: `bootfailclear=1` (XNU clears p48 header early every boot). Keep `sweetfb_*`/`a5fb_*` names because the shared XNU code reads them. Why each gate exists on PRA:
+- `debug=0xc` + `serial=3` + `-enable_kprintf_spam`: the CI build is DEVELOPMENT, where `kprintf()` is muted by default. `debug=0xc` sets `DB_KPRT` (clears `disable_serial_output`), `serial=3` enables output+input serial console (`SERIALMODE_OUTPUT|SERIALMODE_INPUT`, keeps `console_is_serial()` true so `gc_enable(FALSE)` cannot set `disableConsoleOutput`), and `-enable_kprintf_spam` clears `disable_kprintf_output` (`pexpert/arm/pe_kprintf.c`). Without all three the early console stays silent.
 - `cpus=4`: `cpus=1` hangs SMP boot; `cpus=8` panics on `pset0.sched_lock` (PRA has diagnostic patch 0204). Start 4 cores; revisit 8 cores after UI works.
 - `wdt=-1 wdt_test=no_user_checkin`: without it the hardware watchdog reboots the panic off-screen.
 - `pralog=1 praloglba=794623`: without it there is no ring and every boot's evidence is lost.
