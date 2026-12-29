@@ -1,12 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-20 (latest)
+## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-29 (latest)
 
-**STATE: CI green, kernel + boot image built and verified; device went through Step 4 custom boot (loader + XNU executing — XNU ENTRY/MMU ON markers visible in photo; console silent due to `_a5_active` in BSS zeroed by loader), restored to stock p30, Android booted. Latest local commits NOT pushed/CI'd.**
-Latest pushed HEAD is `4a9954e`; latest CI run is 96 (`50567066048`, failure at inverted
-`MACOS_VERSION` guard in `0026-stage-hfs.sh`). CI runs on local commits `a2286f5`+`2b88f4e`+`ab71fe5`:
-- Run 50571825717 (`push`, `ab71fe5`) — **success**
-- Run 50572640571 (`workflow_dispatch`, `ab71fe5`) — **success** (98 attempts after earlier failures)
+**STATE (2026-12-29): device is on stock p30/Android (last custom boot restored); no device changes during this audit. Patch 0225 is committed/pushed (`1d9a014`), built by CI run `52331564936`, and the downloaded kernel was verified to contain it. A static audit found and fixed a real low-VA reservation bug in 0225 `pmap.c` (the hardcoded 256MB reservation overlapped the kernel image region and would panic `kmem_init`); the local fix is committed below but NOT yet pushed, CI'd, or runtime-tested.**
+- Repo before this fix: local `main` and `origin/main` at `cf14209` (removes malformed no-op patches 0223/0224 after run `52331564936` failed only the workflow patch-check while the XNU build itself succeeded).
+- CI run `52331564936` (`workflow_dispatch`, `1d9a014`): overall workflow failed at patch-check because 0223/0224 were skipped; build log shows `0225` applied and `sweet_early.c`/`arm_vm_init.c`/`pmap.c` compiled; artifacts downloaded and `kernel.development.bach2` verified to have `_a5_disabled`/`_a5_started`/`_a5_fb`, no `_a5_active`, and the new stage logic.
+- Audit `0225` (VERIFIED from extracted patched source, INFERRED runtime): `pmap_virtual_region()` non-large 4K region 2 reserved `[0xfffffff000000000, 0xfffffff010000000)` while region 0 starts at `gVirtBase & 0xFFFFFFFFFF800000 = 0xfffffff007000000`; `kmem_init()` permanent region reservation overlaps and panics. Fix in patch 0225: reserve `max(default, (1 + fb_blocks) * ARM_TT_L2_SIZE)` with `fb_blocks = A5_FB_2M_BLOCKS` under `A5XELTE` else 1 (12MB for BACH2/PRA 5 blocks, 20MB for A5XELTE/DREAMLTE 9 blocks; 16K SWEET uses the `ARM_LARGE_MEMORY` branch and is unaffected).
+- Audit `0225` TTBR ordering (VERIFIED): `set_mmu_ttb_alternate` writes TTBR1_EL1; `set_mmu_ttb` writes TTBR0_EL1. Stage 8 draws via the low alias before relocate; stage 9 draws via the new high alias under the new TTBR1; then TTBR0 is invalidated + TLB flushed; stage 10+ use the high alias. Other audited items (ADT `bach2-fbcon` lookup, fbcon mapping/flags/bounds, stage numbering 1–20, disable after kprintf) OK.
+- Patch `0225` fix locally verified with `git apply --check` forward/reverse against the updated buildtree sources (no compiler available locally; CI compile pending).
+- Earlier 2026-12-20 state (historical): CI green, custom boot reached XNU with screen markers; console was silent because `_a5_active` was in BSS zeroed by the loader; restored stock p30 and Android.
 
 CI artifacts downloaded from run 50572640571:
 - `kernel.development.bach2` sha256 `f5fb53921765a907eb2e2df4f205c26d2cbfa4b84cf264db92744f49ed94fdc1` (matches SHA256SUMS)
@@ -57,7 +59,7 @@ Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then XNU 
   payload length 16,613,272 (photo OCR dropped a digit: "1661337" -> 16613272);
   entry_va 0xfffffff00742b488 -> phys 0x8b427488; phys_base 0x88000000;
   mem 0x40000000. Payload complete, not truncated.
-- Patch `0225-bach2-sweet-early-console-init.patch` created (untracked, not yet committed):
+- Patch `0225-bach2-sweet-early-console-init.patch` (now committed as `1d9a014` and fixed by the 2026-12-29 audit above):
   - sweet_early.c: zero-init all state (`a5_disabled`=0=enabled, `a5_started` lazy flag
     sets row=4 on first putc), `sweet_early_mark` supports stages 1-20 (two-digit),
     `sweet_early_relocate` stores high-kernel FB VA and emits stages 8/9,
@@ -67,12 +69,10 @@ Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then XNU 
     `sweet_early_map_final` maps A5_FB_PHYS as A5_FB_2M_BLOCKS 2MB Normal-NC blocks
     (A5XELTE) or 0x9c000000 1 block (other SWEET); guards widened from
     `SWEET && !A5XELTE` to `SWEET`.
-  - pmap.c: reserves 256MB of low VA above low globals so kernel map can't allocate
-    over the framebuffer alias.
-  - Verified to apply cleanly against buildtree sources (patch --check rc 0).
-- Next: commit patch 0225, get user OK to push to main + run CI, then after green CI
-  download kernel, rebuild boot image, verify, show sha256, ask user OK before
-  flashing p30; expect "A5 XNU STAGE 1..N" text on screen to locate next hang point.
+  - pmap.c: original 256MB low-VA reservation was wrong (overlapped region 0); fixed
+    2026-12-29 to reserve `(1 + fb_blocks) * ARM_TT_L2_SIZE` (12MB BACH2/PRA, 20MB
+    A5XELTE/DREAMLTE) so the alias is covered without overlapping gVirtBase.
+  - Verified to apply cleanly against buildtree sources (git apply --check forward/reverse rc 0).
 
 `ARM64_BOARD_CONFIG_BACH2` for `pra_sdhci.c`, `pra_touch.c`, `pra_charger.c`,
   `prague_gpu.c`, `PragueGPU.cpp`, `SweetFramebuffer.cpp`, `SweetBattery.cpp`,
@@ -144,19 +144,15 @@ Device Steps 3-4 **COMPLETE** — custom boot reached the shim loader, then XNU 
 - Fixed missing opening quotes in #include replacements in staging script (commit `e3a73f6`) — was producing `../hfs.h"` (invalid C), now produces `#include "../hfs.h"`
 
 **Approvals still needed (separate explicit OK for each):**
-- Push `main` (touches `xnu/patches/**` with patch 0225) and user dispatches CI via `gh workflow run xnu.yml`.
+- Push `main` with the local 0225 pmap fix + NOTES commit (touches `xnu/patches/**`), and user dispatches CI via `gh workflow run xnu.yml`.
 - After green CI: flash custom p30 boot image (exact command + image hash shown first).
 
-**Next moves:**
-1. Commit patch 0225 + NOTES.md, push to `main` (needs user OK — touches `xnu/patches/**`).
-2. User dispatches CI via `gh workflow run xnu.yml` (needs user OK).
-3. After green CI: download `kernel.development.bach2`, rebuild payload/boot image with
-   `m5tool image build`, verify `_sweet_early_mark` no longer reads BSS for active flag,
-   show sha256, ask user OK before flashing p30.
-4. Flash p30 (rooted `dd` or `fastboot flash kernel`), boot, expect "A5 XNU STAGE 1..N"
-   text on screen to locate next hang point.
-5. If stage marks stop at a particular stage: add more A5 checkpoints or investigate
-   `arm_vm_init` next.
+**Next moves (2026-12-29):**
+1. Local commit of the 0225 pmap reservation fix + NOTES.md is done; ask user for explicit OK to push to `main` (touches `xnu/patches/**`).
+2. User dispatches CI via `gh workflow run xnu.yml` (needs explicit OK).
+3. After green CI: download `kernel.development.bach2`, verify the new pmap code is in the artifact, rebuild payload/boot image with `m5tool image build`, show sha256, ask user OK before flashing p30.
+4. Flash p30 (rooted `dd` or `fastboot flash kernel`), boot, expect "A5 XNU STAGE 1..N" text on screen to locate next hang point.
+5. If stage marks stop at a particular stage: add more A5 checkpoints or investigate `arm_vm_init` next.
 
 **CI runner status:** Run 50747473529 green; kernel `1074d51cb0f87986d8ae38d2e970f3ed4676d420606431f10f3b69847053d6c7`
 downloaded; buildtree `ext/xnu` and 39 MB build.log extracted. Boot image

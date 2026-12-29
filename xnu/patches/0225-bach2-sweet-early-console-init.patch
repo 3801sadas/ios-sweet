@@ -213,18 +213,26 @@ diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
 diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 --- a/osfmk/arm/pmap/pmap.c
 +++ b/osfmk/arm/pmap/pmap.c
-@@ -2536,6 +2536,16 @@ pmap_virtual_region(
+@@ -2536,6 +2536,24 @@ pmap_virtual_region(
  		low_global_vr_mask = 0xFFFFFFFFFF800000;
  		low_global_vr_size = 0x800000;
  	}
 +#if defined(SWEET)
 +	/*
-+	 * sweet_early_map_final() installs a framebuffer block alias just above
-+	 * the low-globals table.  Reserve enough low VA that the kernel map
-+	 * cannot allocate over that alias later.
++	 * sweet_early_map_final() installs the framebuffer blocks just above
++	 * the low-globals table.  Reserve the low-globals block plus every
++	 * framebuffer block so the kernel map cannot allocate over the alias.
 +	 */
-+	if (low_global_vr_size < 0x10000000) {
-+		low_global_vr_size = 0x10000000;
++	{
++#if defined(A5XELTE)
++		const vm_map_size_t fb_blocks = A5_FB_2M_BLOCKS;
++#else
++		const vm_map_size_t fb_blocks = 1;
++#endif
++		vm_map_size_t fb_vr_size = (1 + fb_blocks) * ARM_TT_L2_SIZE;
++		if (low_global_vr_size < fb_vr_size) {
++			low_global_vr_size = fb_vr_size;
++		}
 +	}
 +#endif
  
