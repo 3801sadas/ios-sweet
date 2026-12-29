@@ -2,7 +2,7 @@
 
 ## BACH2 port handoff (Huawei MediaPad M5 Lite 10, BAH2-W19, hi6250/Kirin 659) — 2026-12-29 (latest)
 
-**STATE (2026-12-29): device is on stock p30/Android (last custom boot restored); no device changes during this audit. Local `main` = `origin/main` = `5562b06` (patch 0225 pmap fix pushed). CI push runs `52433787257` (`5562b06`) and `52429389812` (`cf14209`) were cancelled after 15 min with runner_id 0 / steps `[]` (no macOS-15 runner available), so `5562b06` has NOT been compiled yet. The only valid built artifact is still run `52331564936` (`1d9a014`), which lacks the 0225 pmap fix and the new 0226 fbcon fix. Local commits now add patch 0226 (fbcon init idempotent) and gate/document the console cmdline args (`debug=0xc`, `serial=3`, `-enable_kprintf_spam`); NOT yet pushed, CI'd, or runtime-tested.**
+**STATE (2026-12-29): device is on stock p30/Android (last custom boot restored); no device changes during this audit. Local `main` = `origin/main` = `ccf788a` (checklist.md added). CI run `52483616299` (`gh workflow run xnu.yml`, HEAD `ccf788a`) **PASSED** — build job completed with 15 steps, conclusion `success`. Kernel artifact `kernel.development.bach2` downloaded to `xnu/out/` (sha256 `fde11a2aefc8248aec4ed3598ce87a0067b7733e7d79846959e6e1790a26ff47`, matches SHA256SUMS). Symbol verification confirms: 0225 pmap fix present (`_a5_active` GONE, replaced by `_a5_disabled`/`_a5_started`/`_a5_fb`), 0226 fbcon fix present (`_fbcon_init.fbcon_initialized` at `0xfffffff008886890`). All console symbols present (`_fbcon_init`, `_serial_init`, `_PE_init_kprintf`, `_PE_init_kprintf_config`, `_sweet_early_mark`). Boot image built and `m5tool image verify --partition p30` **PASS**: `bach2-xnu-boot.img` sha256 `4478321fac349a3ffa3722ef25bd0dacf035784a82556faa1ea3c1104ffdcce6`, 6,057,984 / 25,165,824 bytes (24 MiB gate), all 15 critical cmdline args present including `debug=0xc serial=3 -enable_kprintf_spam`. READY TO FLASH — awaiting explicit user OK.**
 - Repo history: `cf14209` removed malformed no-op patches 0223/0224 after run `52331564936`; `5562b06` is the 0225 pmap-fix commit. Working tree before the new local commits had only untracked `xnu/patches/0226-bach2-fbcon-idempotent-init.patch`.
 - CI run `52331564936` (`workflow_dispatch`, `1d9a014`): overall workflow failed at patch-check because 0223/0224 were skipped; build log shows `0225` applied and `sweet_early.c`/`arm_vm_init.c`/`pmap.c` compiled; artifacts downloaded and `kernel.development.bach2` verified to have `_a5_disabled`/`_a5_started`/`_a5_fb`, no `_a5_active`, and the new stage logic.
 - Audit `0225` (VERIFIED from extracted patched source, INFERRED runtime): `pmap_virtual_region()` non-large 4K region 2 reserved `[0xfffffff000000000, 0xfffffff010000000)` while region 0 starts at `gVirtBase & 0xFFFFFFFFFF800000 = 0xfffffff007000000`; `kmem_init()` permanent region reservation overlaps and panics. Fix in patch 0225 (now pushed as `5562b06`): reserve `max(default, (1 + fb_blocks) * ARM_TT_L2_SIZE)` with `fb_blocks = A5_FB_2M_BLOCKS` under `A5XELTE` else 1 (12MB for BACH2/PRA 5 blocks, 20MB for A5XELTE/DREAMLTE 9 blocks; 16K SWEET uses the `ARM_LARGE_MEMORY` branch and is unaffected).
@@ -13,21 +13,16 @@
 - Tooling/docs gap fixed locally: `PLAN.md` §2.3 omitted `-enable_kprintf_spam`; `tools/m5tool/src/image.rs` `CRITICAL_ARGS` lacked `debug=0xc`, `serial=3`, `-enable_kprintf_spam` (added; `tools/m5tool/README.md` gate list updated).
 - Earlier 2026-12-20 state (historical): CI green, custom boot reached XNU with screen markers; console was silent because `_a5_active` was in BSS zeroed by the loader; restored stock p30 and Android.
 
-CI artifacts downloaded from run 50572640571:
-- `kernel.development.bach2` sha256 `f5fb53921765a907eb2e2df4f205c26d2cbfa4b84cf264db92744f49ed94fdc1` (matches SHA256SUMS)
+CI artifacts downloaded from run 52483616299 (conclusion `success`):
+- `kernel.development.bach2` sha256 `fde11a2aefc8248aec4ed3598ce87a0067b7733e7d79846959e6e1790a26ff47` (matches SHA256SUMS)
 - LSE check: 1 instruction in `<K256>` (informational, non-failing)
 
-`m5tool` host tooling completed and verified:
-- `tools/m5tool/src/macho.rs`: fixed Mach-O header offset bug (ncmds at off 16, sizeofcmds at off 20; was reading wrong fields), removed strict ARM_THREAD_STATE64==5 flavor check (CI kernel uses flavor 6), added load-command bounds checks
-- `tools/m5tool/src/payload.rs`: `build_payload()` now accepts `phys_base`/`mem_size` params (BACH2: 0x88000000 / 0x40000000), skips vmsize==0 page-zero-style segments
-- `tools/m5tool/src/image_build.rs`: wires `XNU_PHYS_BASE`/`XNU_MEM_SIZE` into payload, patches `pra_payload_size` with padded plen (matches verify)
-- `tools/m5tool/src/main.rs`: added `m5tool image build --loader/--kernel/--adt/--cmdline/--output` subcommand
-
 Boot image built with real CI kernel and verified (`m5tool image verify --partition p30` **PASS**):
-- `bach2-xnu-boot.img` sha256 `ece9460e8f4b0f0deff10c4a06b5f213adcbab1bc455513f5c504273edbc0c67`
+- `bach2-xnu-boot.img` sha256 `4478321fac349a3ffa3722ef25bd0dacf035784a82556faa1ea3c1104ffdcce6`
 - 6,057,984 / 25,165,824 bytes (24 MiB p30 gate)
-- All 12 critical cmdline args present, phys_base=0x88000000, mem_size=1 GiB,
-  ADT hisilicon,hi6250 dram 0x88000000/0x40000000, fbcon 0x5d000000 1200x1920 stride 4800
+- All 15 critical cmdline args present including `debug=0xc serial=3 -enable_kprintf_spam`
+  phys_base=0x88000000, mem_size=1 GiB, ADT hisilicon,hi6250 dram 0x88000000/0x40000000,
+  fbcon 0x5d000000 1200x1920 stride 4800
 
 Device Step 1 (backup) **COMPLETE** — read-only, device plugged in `J5JNU18917103668`:
 - `m5tool phone backup` pulled all 11 partitions to `C:\Users\Usernom\AppData\Local\Temp\bach2_backup/`
