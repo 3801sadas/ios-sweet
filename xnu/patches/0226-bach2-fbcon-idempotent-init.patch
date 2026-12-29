@@ -1,0 +1,25 @@
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -799,6 +799,21 @@
+ {
+ 	fbcon_cols = fbcon_width / (8 * FBCON_SCALE);
+ 	fbcon_rows = fbcon_height / (16 * FBCON_SCALE);
++#if defined(ARM64_BOARD_CONFIG_BACH2)
++	/*
++	 * arm_init() calls serial_init() before kprintf setup and
++	 * PE_init_kprintf() calls it again; the second call re-runs every
++	 * registered fns->init().  Clear the framebuffer only once so the
++	 * second call does not erase the S19/S20 boot markers printed
++	 * between the two calls.  Zero-initialized on purpose: the loader
++	 * zeroes __bss (do not use a non-zero static initializer here).
++	 */
++	static bool fbcon_initialized;
++	if (fbcon_initialized) {
++		return;
++	}
++	fbcon_initialized = true;
++#endif
+ 	fbcon_col = fbcon_row = 0;
+ 	for (uint32_t r = 0; r < fbcon_rows; r++) {
+ 		fbcon_clear_row(r);
