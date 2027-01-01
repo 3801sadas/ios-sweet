@@ -12,6 +12,7 @@ Device state (as of last audit): stock p30/Android, Magisk root active, bootload
 - [ ] `adb get-state` returns `device`; `su -c id` returns uid 0 (Magisk root).
 - [ ] Full partition backups exist with sha256 in `backups/<date>/manifest.json` (gitignored, never committed):
   - p20 misc, p27 erecovery_kernel, p30 kernel, p31 ramdisk, p32 recovery_ramdisk, p34 dts, p35 dto, p41 vbmeta, p48 bootfail_info, p49 rrecord (+ GPT copy).
+  - NOTE: the earlier pull to `C:\Users\Usernom\AppData\Local\Temp\bach2_backup/` was cleaned by Temp — re-run `m5tool phone backup` before the next device-state change; partition geometry facts (p30 LBA 901120, p27 LBA 753664, p48 LBA 1998848) are still recorded in NOTES.md.
 - [ ] Stock p30 dump verified (sha256 recorded) so you can restore if custom p30 hangs.
 - [ ] p48 `bootfail_info` zeroed after backup (`dd if=/dev/zero bs=4096 count=512`, readback all-zero, sha256 recorded). XNU clears p48 header each boot; a full counter latches LK to p27 (~20 failed boots).
 - [ ] Fastboot restore path proven: `fastboot flash kernel stock_p30.img` → reboot Android → confirm boot + p30 sha256 equals stock. Do this **before** the first custom p30 flash.
@@ -59,15 +60,16 @@ Device state (as of last audit): stock p30/Android, Magisk root active, bootload
 
 ---
 
-## 4. CI / kernel build (macOS-15 runner unavailable — expect stalls)
+## 4. CI / kernel build (hosted macOS runners were capacity-starved Dec 29–31 2026 — retry daily; Jan 1 run succeeded)
 
-- [ ] CI run triggered on push to `main` touching `xnu/patches/**` or `.github/workflows/xnu.yml` (needs explicit user OK). Push `5562b06..9018987` landed as run **52439144969**, currently **queued, no runner assigned, 0 steps**.
-- [ ] Previous push runs `52433787257` (`5562b06`) and `52429389812` (`cf14209`) cancelled after 15 min, runner_id 0, steps `[]` — **no macOS-15 runner available**, not a code failure.
-- [ ] If a push run stalls, dispatch manually: `gh workflow run xnu.yml -R 3801sadas/ios-sweet`.
-- [ ] Only valid built artifact so far: run `52331564936` (`1d9a014`) — lacks 0225 pmap fix and 0226 fbcon fix. Do **not** claim `5562b06`/`9018987` compiled until a green run artifact exists.
-- [ ] After green CI: download `kernel.development.bach2` + `SHA256SUMS`, verify sha256 matches, inspect symtab/disassembly for:
-  - 0225 pmap low-VA reservation fix (`max(default, (1+fb_blocks)*ARM_TT_L2_SIZE)`, 12 MB BACH2/PRA).
-  - 0226 `fbcon_initialized` guard in `fbcon_init()` (`pexpert/arm/pe_serial.c`).
+- [x] CI run triggered on push to `main` touching `xnu/patches/**` or `.github/workflows/xnu.yml` (needs explicit user OK). Push `e4dea59` landed as run **52526311929** → **failed runner acquisition only** ("job was not acquired by Runner of type hosted"), no build steps.
+- [x] Failed dispatch runs (all runner acquisition only, 15m timeout): `52461988968`, `52537495204`, `52542581615` (macos-26), `52542785554` (macos-15-intel), `52649444462`, `52665565624`, `52717103045`, `52755786164`, `52887572889`. Not code failures.
+- [x] If a push run stalls, dispatch manually: `gh workflow run xnu.yml -R 3801sadas/ios-sweet`. Green dispatch: **`53095735642`** (defaults macos-15 / xnu 13.5 / DEVELOPMENT / BACH2, build 8m16s, success).
+- [x] Only valid built artifact: run **`53095735642`** `kernel.development.bach2` sha256 `9a5bef3239b9aa22981dd613f647953dd4e813caa930900cd2d109beccf1d1bc` (matches SHA256SUMS) — contains 0225, 0226 and 0227. Older artifact `52331564936` lacks the fixes; do not use.
+- [x] After green CI: download `kernel.development.bach2` + `SHA256SUMS`, verify sha256 matches, inspect symtab/disassembly for:
+  - 0225 pmap low-VA reservation fix (`max(default, (1+fb_blocks)*ARM_TT_L2_SIZE)`, 12 MB BACH2/PRA) — verified: `_a5_active` MISSING, `_a5_disabled`/`_a5_started`/`_a5_fb` present.
+  - 0226 `fbcon_initialized` guard in `fbcon_init()` (`pexpert/arm/pe_serial.c`) — verified: `_fbcon_init.fbcon_initialized` @`0xfffffff008886890`.
+  - 0227 assertf diagnostic — verified: composed format `%s:%d Assertion failed: %s : size=%llu kmflag=%d tag=%u caller=%p` @`0xfffffff0070862a5`, `align==0` branch in `dt_kmem_alloc_aligned_tag` calls `_panic` with `dtrace_glue.c` + `align != 0` strings.
 - [ ] Local compile not possible (`clang`/`gcc` missing on host); only CI compiles XNU.
 
 ---
@@ -117,6 +119,7 @@ Last visible stage = hang point; add more A5 checkpoints or investigate `arm_vm_
 | Screen shows loader but no XNU markers | `serial=3` missing or `debug` not 0xc | Rebuild image with correct cmdline; re-flash p30. |
 | Stage 19/first kprintf line wiped | Duplicate `fbcon_init()` clear | Confirmed fixed by 0226; verify artifact contains `fbcon_initialized`. |
 | Boot hangs after stage mark | Last visible stage = hang point | Note the stage; add more A5 checkpoints or investigate `arm_vm_init`/pmap next. |
+| Early console shows `dtrace_glue.c:672 Assertion failed: align != 0` before any `A5 XNU STAGE` marker | Unknown caller passing `align=0` into `dt_kmem_alloc_aligned_tag` (static disassembly: all 3 direct callers pass `align=8`) | 0227 assertf prints `size=… kmflag=… tag=… caller=0x…` next boot; map the caller address to a kernel symbol via symtab. |
 | Custom p30 hangs, Android won't boot | p30 is custom, not stock | Force fastboot (Vol- + Power), `fastboot flash kernel stock_p30.img`, reboot. |
 | ~20 failed boots | LK latches `enter_recovery=1` → p27 | Restore stock p30 before latch; p27 still stock eRecovery = recoverable. |
 | p48 counter full | Boot-failure header not zeroed | Zero p48 after backup before each test; XNU clears header each boot (`bootfailclear=1`). |
@@ -136,8 +139,9 @@ Last visible stage = hang point; add more A5 checkpoints or investigate `arm_vm_
 
 ## 9. Repo state (reference)
 
-- `origin/main` = local `main` = `6816bf1` (README docs) over `9018987` (0226) / `7b6ab6b` (console args) / `5562b06` (0225 pmap fix).
+- `origin/main` = local `main` = `1cee433` (docs) over `e4dea59` (0227 assertf diagnostic) over `b89a7a3`/`135567b` docs over `ccf788a` (checklist) over `6816bf1` (README docs) / `9018987` (0226) / `7b6ab6b` (console args) / `5562b06` (0225 pmap fix).
 - Working tree clean after push.
-- CI run `52439144969` queued, no runner.
-- Only valid artifact: run `52331564936` (`1d9a014`), lacks 0225+0226.
-- Device: stock p30/Android, untouched during audit.
+- Green CI run: **`53095735642`** (workflow_dispatch on `main`=`e4dea59`, macos-15, build 8m16s, conclusion success). Push-triggered run `52526311929` failed runner acquisition only.
+- Valid artifact: run `53095735642` `kernel.development.bach2` sha256 `9a5bef3239b9aa22981dd613f647953dd4e813caa930900cd2d109beccf1d1bc` — contains 0225 (`_a5_active` gone, `_a5_disabled/_started/_fb` present), 0226 (`_fbcon_init.fbcon_initialized` @`0xfffffff008886890`), 0227 assertf diagnostic (composed format `%s:%d Assertion failed: %s : size=%llu kmflag=%d tag=%u caller=%p` @`0xfffffff0070862a5`; `align==0` branch calls `_panic`).
+- Boot image from that kernel: `xnu/out/bach2-xnu-boot.img` sha256 `80f5650e507ffcc0cd2b4d5c5aa965c1b3279a673587d8e11aeb147f1a4c649e` (6,057,984 B), `m5tool image verify --partition p30` PASS.
+- Device: stock p30/Android (custom p30 panic restored), Magisk root active.
