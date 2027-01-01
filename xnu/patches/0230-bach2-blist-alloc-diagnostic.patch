@@ -1,0 +1,29 @@
+diff --git a/bsd/dev/dtrace/blist.c b/bsd/dev/dtrace/blist.c
+--- a/bsd/dev/dtrace/blist.c
++++ b/bsd/dev/dtrace/blist.c
+@@ -154,11 +154,15 @@ blist_destroy(blist_t bl)
+  *		     not be allocated.
+  */
+ 
++static volatile void *blist_alloc_caller;
++
+ daddr_t
+ blist_alloc(blist_t bl, daddr_t count)
+ {
+ 	daddr_t blk = SWAPBLK_NONE;
+ 
++	blist_alloc_caller = __builtin_return_address(0);
++
+ 	if (bl) {
+ 		if (bl->bl_radix == BLIST_BMAP_RADIX) {
+ 			blk = blst_leaf_alloc(bl->bl_root, 0, count);
+@@ -401,7 +405,8 @@ blst_meta_alloc(blmeta_t *scan, daddr_t blk, daddr_t count, daddr_t radix,
+ 			 * count does not fit in object even if it were
+ 			 * complete free.
+ 			 */
+-			panic("blist_meta_alloc: allocation too large");
++			panic("blist_meta_alloc: allocation too large count=%d radix=%d caller=%p",
++			    (int)count, (int)radix, blist_alloc_caller);
+ 		}
+ 		blk += radix;
+ 	}
