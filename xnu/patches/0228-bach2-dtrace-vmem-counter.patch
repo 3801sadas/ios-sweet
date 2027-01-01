@@ -1,0 +1,93 @@
+diff --git a/bsd/dev/dtrace/dtrace_glue.c b/bsd/dev/dtrace/dtrace_glue.c
+--- a/bsd/dev/dtrace/dtrace_glue.c
++++ b/bsd/dev/dtrace/dtrace_glue.c
+@@ -732,17 +732,21 @@ dt_kmem_free_aligned(void* buf, size_t size)
+ typedef unsigned int u_daddr_t;
+ #include "blist.h"
+ 
+-/* By passing around blist *handles*, the underlying blist can be resized as needed. */
++/*
++ * The blist-backed allocator panicked during early boot
++ * ("vmem_alloc: failure after blist_resize!"), so use a simple
++ * monotonically increasing id counter.  DTrace only requests size 1
++ * and the 32-bit id space is ample for a boot.
++ */
+ struct blist_hdl {
+-	blist_t blist;
++	uintptr_t next_id;
+ };
+ 
+ vmem_t *
+ vmem_create(const char *name, void *base, size_t size, size_t quantum, void *ignore5,
+     void *ignore6, vmem_t *source, size_t qcache_max, int vmflag)
+ {
+-#pragma unused(name,quantum,ignore5,ignore6,source,qcache_max,vmflag)
+-	blist_t bl;
++#pragma unused(name,size,quantum,ignore5,ignore6,source,qcache_max,vmflag)
+ 	struct blist_hdl *p = kalloc_type(struct blist_hdl, Z_WAITOK);
+ 
+ 	ASSERT(quantum == 1);
+@@ -750,15 +754,11 @@ vmem_create(const char *name, void *base, size_t size, size_t quantum, void *ign
+ 	ASSERT(NULL == ignore6);
+ 	ASSERT(NULL == source);
+ 	ASSERT(0 == qcache_max);
+-	ASSERT(size <= INT32_MAX);
+ 	ASSERT(vmflag & VMC_IDENTIFIER);
+ 
+-	size = MIN(128, size); /* Clamp to 128 initially, since the underlying data structure is pre-allocated */
+-
+-	p->blist = bl = blist_create((daddr_t)size);
+-	blist_free(bl, 0, (daddr_t)size);
+-	if (base) {
+-		blist_alloc( bl, (daddr_t)(uintptr_t)base );   /* Chomp off initial ID(s) */
++	p->next_id = (uintptr_t)base;
++	if (p->next_id == 0) {
++		p->next_id = 1;
+ 	}
+ 	return (vmem_t *)p;
+ }
+@@ -768,29 +768,20 @@ vmem_alloc(vmem_t *vmp, size_t size, int vmflag)
+ {
+ #pragma unused(vmflag)
+ 	struct blist_hdl *q = (struct blist_hdl *)vmp;
+-	blist_t bl = q->blist;
+-	daddr_t p;
+-
+-	p = blist_alloc(bl, (daddr_t)size);
++	uintptr_t id;
+ 
+-	if (p == SWAPBLK_NONE) {
+-		blist_resize(&bl, (bl->bl_blocks) << 1, 1);
+-		q->blist = bl;
+-		p = blist_alloc(bl, (daddr_t)size);
+-		if (p == SWAPBLK_NONE) {
+-			panic("vmem_alloc: failure after blist_resize!");
+-		}
++	if (size == 0) {
++		panic("vmem_alloc: zero size");
+ 	}
+-
+-	return (void *)(uintptr_t)p;
++	id = q->next_id;
++	q->next_id += size;
++	return (void *)id;
+ }
+ 
+ void
+ vmem_free(vmem_t *vmp, void *vaddr, size_t size)
+ {
+-	struct blist_hdl *p = (struct blist_hdl *)vmp;
+-
+-	blist_free( p->blist, (daddr_t)(uintptr_t)vaddr, (daddr_t)size );
++#pragma unused(vmp,vaddr,size)
+ }
+ 
+ void
+@@ -798,7 +789,6 @@ vmem_destroy(vmem_t *vmp)
+ {
+ 	struct blist_hdl *p = (struct blist_hdl *)vmp;
+ 
+-	blist_destroy( p->blist );
+ 	kfree_type(struct blist_hdl, p);
+ }
+ 
