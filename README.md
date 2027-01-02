@@ -14,12 +14,12 @@ This project ports Apple's open-source XNU kernel (xnu-8796, the iOS 16 generati
 
 | Area | State (`sweet`) | State (`BACH2`) |
 | --- | --- | --- |
-| Boot | Stock Xiaomi bootloader → `fastboot boot` of our shim → XNU. Nothing is flashed to the boot partitions | Stock Huawei fastboot → `fastboot flash kernel` p30 (or rooted `dd`) → shim loader → XNU. Phase A: XNU runs, early console to fbcon |
+| Boot | Stock Xiaomi bootloader → `fastboot boot` of our shim → XNU. Nothing is flashed to the boot partitions | Stock Huawei fastboot → `fastboot flash kernel` p30 (or rooted `dd`) → shim loader → XNU. Phase A under bring-up: XNU enters but currently panics early in DTrace/blist code before the fbcon console |
 | CPU | 6 of the 8 cores (the six Cortex-A55s) via PSCI, 16K pages, GICv3 interrupts, timers | 8× Cortex-A53, PSCI, GICv2, arch timer 1.92 MHz (not yet SMP bring-up) |
 | Memory | About 3.95 GiB of the upper DDR bank | 1 GiB XNU window `0x88000000..0xC8000000`; FB carveout `0x5D000000` |
 | Storage | Own UFS host driver; the iOS root is a journaled HFS+ volume in `userdata`, read/write | eMMC SDHCI `0xFF390000` IRQ 137; not yet wired as root |
 | iOS userland | Real iPhone X 16.7.16 root filesystem and shared cache; launchd and the system daemons run | Not yet (Phase A = kernel only, no root filesystem) |
-| Display | Kernel IOSurface + IOMobileFramebuffer (`AppleCLCD`) services; CoreAnimation renders in software; frames are copied into the bootloader's framebuffer. Presented to iOS as an iPhone X panel (1125×2436) | Framebuffer `0x5D000000` 1200×1920 stride 4800 mapped via `bach2-fbcon` ADT node; early fbcon text output |
+| Display | Kernel IOSurface + IOMobileFramebuffer (`AppleCLCD`) services; CoreAnimation renders in software; frames are copied into the bootloader's framebuffer. Presented to iOS as an iPhone X panel (1125×2436) | Framebuffer `0x5D000000` 1200×1920 stride 4800 mapped via `bach2-fbcon` ADT node; fbcon init patched (0226), but early boot currently stops in DTrace/blist diagnostics before text output |
 | GUI | backboardd, SpringBoard, lock screen, home screen, Control Center, notification center, Settings | Not yet |
 | Touch | Goodix GT9896 over I²C (GENI), rail enabled through RPMh, delivered as HID digitizer events | Elan KTF `ekth5512c` on `ts_kit` (FDT known); driver not yet ported |
 | Buttons | Power, volume up/down (PMIC through SPMI) as HID consumer keys; lock/wake works | HI6555 PMIC PONKEY known; not yet ported |
@@ -58,7 +58,7 @@ LK (stock Huawei fastboot, unlocked)
   -> fastboot flash kernel bach2-xnu.img   (writes p30, 24 MiB; or rooted dd)
      -> shim: own MMU setup, reads the live FDT, loads the SWEETXNU payload
         -> XNU Mach-O + generated Apple Device Tree (ADT) + boot-args
-           -> XNU -> early console via fbcon -> (no root yet, Phase A stops at "no root")
+           -> XNU -> early bring-up -> (currently early DTrace/blist panic before fbcon; no root yet)
 ```
 
 - p30 start LBA = 901120 (440 MiB). Flash routes: `fastboot flash kernel IMG` (guaranteed restore path) or rooted `dd if=IMG of=/dev/block/mmcblk0 bs=1048576 seek=440 conv=notrunc` with readback sha256.
@@ -66,6 +66,7 @@ LK (stock Huawei fastboot, unlocked)
 - The M5 Lite is **not latched** into recovery (`enter_recovery=0`), so a normal power-on loads p30 — exactly what we need.
 - Console debug: persistent 4 MiB PRALOG1 ring at the tail of p27 (`LBA 794623..802815`), pulled with `m5tool boot-log pull` and decoded with `m5tool boot-log decode`. No serial port; UART0 `0xFDF02000` is routed to fbcon via `gPESF` (framebuffer console).
 - Early console requires cmdline `debug=0xc serial=3 -enable_kprintf_spam` (DEVELOPMENT build mutes `kprintf()` otherwise). Patch `0225` fixes the early-console low-VA reservation; patch `0226` makes `fbcon_init()` idempotent so the second `serial_init()` call doesn't wipe the screen.
+- **Current blocker (2027-01-02):** early boot still panics in DTrace/blist code before fbcon initialises. Recent panics: `dtrace_glue.c:672 Assertion failed: align != 0`, `vmem_alloc: failure after blist_resize!`, `vmem_alloc: zero size`, `blist_meta_alloc: allocation too large`, `blst_radix_free: freeing free block`. Patches `0227`–`0231` are diagnostics and workarounds for this path; see `NOTES.md` for the latest verified state.
 
 ## How to do it yourself
 
@@ -171,7 +172,7 @@ gh workflow run xnu.yml -R 3801sadas/ios-sweet
 gh run download RUN_ID -R 3801sadas/ios-sweet -n xnu-kernel -D xnu/out
 ```
 
-macOS-15 runners have been unavailable on recent push runs (queued, no runner assigned, cancelled after 15 min). If a push run stalls, dispatch manually with `gh workflow run xnu.yml`.
+macOS-15 runners can take a while to be assigned. If a push run stalls in the queue, dispatch manually with `gh workflow run xnu.yml`.
 
 The build is DEVELOPMENT, so the boot-args must include `debug=0xc serial=3 -enable_kprintf_spam` for `kprintf()` to print. `m5tool image verify` hard-gates these three args.
 
@@ -194,7 +195,7 @@ The image must pass all gates: boot v0 header, gzip → arm64 Image (`ARMd`), `S
 | Path | What |
 | --- | --- |
 | `shim/` | Bare-metal boot shim (C + asm) packed as an Android boot.img v2 (`sweet`); `shim/bach2/` BACH2 loader (`start.S`, `boot_main.c`, `console.c`, `xnu_jump.S`, `xnu_boot.ld`, `build-xnu.sh`) |
-| `xnu/patches/` | The XNU patch series (applied in order by CI), plus staging scripts for libpthread, HFS and BearSSL. BACH2 series `0216–0226` |
+| `xnu/patches/` | The XNU patch series (applied in order by CI), plus staging scripts for libpthread, HFS and BearSSL. BACH2 series `0216–0231` |
 | `.github/workflows/xnu.yml` | Kernel CI build (macos-15, `MACHINE_CONFIG=BACH2`, `KERNEL_CONFIG=DEVELOPMENT`) |
 | `tools/m5tool/` | BACH2 host CLI (Rust): `image build/verify`, `boot-log pull/decode`, `phone preflight/backup/ring-pull` |
 | `tools/mkadt_bach2.py` | Generates the BACH2 ADT (hisilicon,hi6250, 8 CPUs, `bach2-fbcon` 0x5D000000, `bach2-emmc`, GIC, UART) |
@@ -242,6 +243,11 @@ Not in git: partition backups, live device trees, recovery images, Apple firmwar
 | 0222 | **BACH2:** sweet early arm64 config |
 | 0225 | **BACH2:** sweet early console init — pmap low-VA reservation fix (computed `max(default, (1+fb_blocks)*ARM_TT_L2_SIZE)`, 12 MB BACH2/PRA) |
 | 0226 | **BACH2:** fbcon idempotent init — `fbcon_initialized` guard so `serial_init()` called twice doesn't wipe stage 19 / first kprintf line |
+| 0227 | **BACH2:** DTrace `dt_kmem_alloc_aligned_tag` assertf diagnostic — prints `size`, `kmflag`, `tag`, `caller` for `align != 0` |
+| 0228 | **BACH2:** replace DTrace blist-backed `vmem` with a monotonic ID counter (full blist removal from vmem path) |
+| 0229 | **BACH2:** tolerate zero-size requests in DTrace `vmem_alloc` instead of panicking |
+| 0230 | **BACH2:** diagnostic caller recording in `blist_alloc` for the `allocation too large` panic |
+| 0231 | **BACH2:** diagnostic caller recording in `blist_free` for the `freeing free block` panic |
 
 ## Key hardware facts
 
