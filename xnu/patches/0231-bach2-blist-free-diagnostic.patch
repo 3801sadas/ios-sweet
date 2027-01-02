@@ -1,0 +1,29 @@
+diff --git a/bsd/dev/dtrace/blist.c b/bsd/dev/dtrace/blist.c
+--- a/bsd/dev/dtrace/blist.c
++++ b/bsd/dev/dtrace/blist.c
+@@ -155,6 +155,7 @@ blist_destroy(blist_t bl)
+  */
+ 
+ static volatile void *blist_alloc_caller;
++static volatile void *blist_free_caller;
+ 
+ daddr_t
+ blist_alloc(blist_t bl, daddr_t count)
+@@ -186,6 +187,8 @@ blist_alloc(blist_t bl, daddr_t count)
+ void
+ blist_free(blist_t bl, daddr_t blkno, daddr_t count)
+ {
++	blist_free_caller = __builtin_return_address(0);
++
+ 	if (bl) {
+ 		if (bl->bl_radix == BLIST_BMAP_RADIX) {
+ 			blst_leaf_free(bl->bl_root, blkno, count);
+@@ -443,7 +446,7 @@ blst_leaf_free(blmeta_t *scan, daddr_t blk, int count)
+ 	    ((u_daddr_t)-1 >> (BLIST_BMAP_RADIX - count - n));
+ 
+ 	if (scan->u.bmu_bitmap & mask) {
+-		panic("blst_radix_free: freeing free block");
++		panic("blst_radix_free: freeing free block caller=%p", blist_free_caller);
+ 	}
+ 	scan->u.bmu_bitmap |= mask;
+ 
